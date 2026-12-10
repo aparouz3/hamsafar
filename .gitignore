@@ -1,0 +1,33 @@
+# Build
+build/
+.gradle/
+*.iml
+*.ipr
+*.iws
+
+# Local config
+local.properties
+gradle.properties.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Android (CI builds; local doesn't build)
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Test
+*.ec
+
+# Misc
+*.log

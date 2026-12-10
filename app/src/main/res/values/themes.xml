@@ -1,0 +1,7 @@
+<resources>
+    <!-- Compose draws the whole UI; the platform theme only styles the
+         window before first frame (prevents white flash in dark mode). -->
+    <style name="Theme.Hamsafar" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+</resources>
