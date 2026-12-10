@@ -40,6 +40,12 @@ kotlin {
     }
 }
 
+tasks.withType<Test>().configureEach {
+    // Room/KSP + the CI build-result listener need more metaspace than the default.
+    maxHeapSize = "1g"
+    jvmArgs("-XX:MaxMetaspaceSize=512m")
+}
+
 dependencies {
     implementation(project(":domain"))
 
