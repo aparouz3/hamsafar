@@ -49,7 +49,7 @@ class MappersTest {
 
     @Test
     fun multilineEncoding() {
-        assertEquals("a:b:c", encodeList(listOf(" a ", "b", "", " c ")))
+        assertEquals("a\nb\nc", encodeList(listOf(" a ", "b", "", " c ")))
         assertEquals(listOf("a", "b", "c"), decodeList("a\nb\nc"))
         assertEquals(emptyList<String>(), decodeList(""))
         assertEquals(emptyList<String>(), decodeList("\n\n"))
