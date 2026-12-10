@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">همسفر</string>
+
+    <!-- VPN -->
+    <string name="vpn_connect">اتصال</string>
+    <string name="vpn_disconnect">قطع اتصال</string>
+    <string name="vpn_state_idle">قطع است</string>
+    <string name="vpn_state_starting">در حال اتصال…</string>
+    <string name="vpn_state_running">متصل</string>
+    <string name="vpn_state_stopping">در حال قطع…</string>
+    <string name="vpn_state_error">خطا: %1$s</string>
+    <string name="vpn_permission_denied">اجازهٔ VPN داده نشد. در تنظیمات سیستم «اتصالات VPN» را برای همسفر فعال کنید.</string>
+    <string name="vpn_active_flows">اتصال‌های فعال: %1$d</string>
+
+    <!-- navigation -->
+    <string name="nav_proxies">پروکسی‌ها</string>
+    <string name="nav_rules">قواعد مسیریابی</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="action_back">بازگشت</string>
+    <string name="action_save">ذخیره</string>
+    <string name="action_cancel">انصراف</string>
+    <string name="action_delete">حذف</string>
+
+    <!-- proxies -->
+    <string name="proxy_add">افزودن پروکسی</string>
+    <string name="proxy_empty">هنوز پروکسی‌ای نیست. یک پروکسی SOCKS5 یا HTTP اضافه کنید تا ترافیک انتخابی از آن عبور کند.</string>
+    <string name="proxy_edit_title">پروکسی</string>
+    <string name="proxy_delete">حذف پروکسی</string>
+    <string name="proxy_delete_title">این پروکسی حذف شود؟</string>
+    <string name="proxy_delete_confirm">پروفایل پروکسی حذف خواهد شد.</string>
+    <string name="proxy_delete_in_use">این پروکسی در یک قاعدهٔ مسیریابی استفاده شده است. ابتدا آن قاعده‌ها را تغییر دهید یا حذف کنید.</string>
+    <string name="proxy_none">پروکسی انتخاب نشده</string>
+    <string name="proxy_name">نام</string>
+    <string name="proxy_type">نوع</string>
+    <string name="proxy_host">میزبان</string>
+    <string name="proxy_port">پورت</string>
+    <string name="proxy_username_optional">نام کاربری (اختیاری)</string>
+    <string name="proxy_password_optional">گذرواژه (اختیاری)</string>
+
+    <!-- rules -->
+    <string name="rule_add">افزودن قاعده</string>
+    <string name="rule_empty">هنوز قاعده‌ای نیست. تا اضافه‌شدن قاعده، ترافیک از مسیر پیش‌فرض تنظیمات می‌رود.</string>
+    <string name="rule_edit_title">قاعدهٔ مسیریابی</string>
+    <string name="rule_action">اقدام</string>
+    <string name="rule_no_proxies">ابتدا پروکسی اضافه کنید، یا DIRECT / BLOCK را انتخاب کنید.</string>
+    <string name="rule_domains">دامنه‌ها (هر کدام یک خط)</string>
+    <string name="rule_domains_hint">خالی = همهٔ دامنه‌ها. پشتیبانی از example.com، *.example.com، .example.com</string>
+    <string name="rule_ip_cidrs">IP / CIDR (هر کدام یک خط)</string>
+    <string name="rule_cidrs_hint">خالی = همهٔ IPها. مثال: 203.0.113.0/24 یا 192.0.2.10</string>
+    <string name="rule_ports">پورت‌ها (با کاما جدا کنید، مثلاً 443، 8000-8100)</string>
+    <string name="rule_apps">اپ‌ها</string>
+    <string name="rule_app_count">%1$d اپ</string>
+
+    <!-- validation -->
+    <string name="error_name_required">نام لازم است</string>
+    <string name="error_host_required">میزبان لازم است</string>
+    <string name="error_port_invalid">پورت باید بین ۱ تا ۶۵۵۳۵ باشد</string>
+    <string name="error_choose_proxy">ابتدا یک پروکسی انتخاب کنید</string>
+
+    <!-- apps -->
+    <string name="apps_loading">در حال بارگذاری اپ‌های نصب‌شده…</string>
+
+    <!-- settings -->
+    <string name="settings_default_route">مسیر پیش‌فرض (وقتی هیچ قاعده‌ای منطبق نیست)</string>
+    <string name="settings_kill_switch">کیل سوییچ (اگر پروکسی در دسترس نبود، ترافیک مسیر‌داده‌شده مسدود شود)</string>
+    <string name="settings_udp_over_proxy">UDP از طریق پروکسی</string>
+    <string name="settings_dns_mode">حالت DNS</string>
+    <string name="settings_dns_fake_ip">آی‌پی جعلی</string>
+    <string name="settings_dns_routed">مسیریابی‌شده</string>
+    <string name="settings_about">همسفر هر اتصال را بر اساس قواعد بالا از پروکسی، مستقیم یا مسدود عبور می‌دهد. درخواست‌های DNS روی پورت ۵۳ هم از همان قواعد پیروی می‌کنند.</string>
+</resources>

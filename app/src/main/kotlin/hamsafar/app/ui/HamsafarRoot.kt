@@ -381,9 +381,10 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                 onClick = {
                     val portNum = port.toIntOrNull()
                     when {
-                        name.isBlank() -> error = "Name is required"
-                        host.isBlank() -> error = "Host is required"
-                        portNum == null || portNum !in 1..65535 -> error = "Port must be 1-65535"
+                        name.isBlank() -> error = context.getString(R.string.error_name_required)
+                        host.isBlank() -> error = context.getString(R.string.error_host_required)
+                        portNum == null || portNum !in 1..65535 ->
+                            error = context.getString(R.string.error_port_invalid)
                         else -> {
                             val profile = ProxyProfile(
                                 id = initial?.id ?: UUID.randomUUID().toString(),
@@ -430,11 +431,11 @@ private fun RulesScreen(onBack: () -> Unit, onEdit: (RoutingRule?) -> Unit) {
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
-    fun actionLabel(action: RouteDecision): String = when (action) {
+    fun actionLabel(action: RouteDecision, proxies: List<ProxyProfile>): String = when (action) {
         RouteDecision.Direct -> "DIRECT"
         RouteDecision.Block -> "BLOCK"
         is RouteDecision.Proxy ->
-            proxies.firstOrNull { it.id == action.profileId }?.name ?: action.profileId
+            UiFormat.proxyActionLabel(action, proxies) ?: action.profileId
     }
 
     Scaffold(
@@ -459,6 +460,8 @@ private fun RulesScreen(onBack: () -> Unit, onEdit: (RoutingRule?) -> Unit) {
             } else {
                 LazyColumn {
                     items(rules, key = { it.id }) { rule ->
+                        val appsText = if (rule.apps.isEmpty()) ""
+                        else stringResource(R.string.rule_app_count, rule.apps.size)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -467,8 +470,8 @@ private fun RulesScreen(onBack: () -> Unit, onEdit: (RoutingRule?) -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(actionLabel(rule.action), style = MaterialTheme.typography.titleMedium)
-                                val cond = ruleSummary(rule)
+                                Text(actionLabel(rule.action, proxies), style = MaterialTheme.typography.titleMedium)
+                                val cond = UiFormat.ruleSummary(rule) { appsText }
                                 if (cond.isNotEmpty()) {
                                     Text(cond, style = MaterialTheme.typography.bodySmall)
                                 }
@@ -488,16 +491,6 @@ private fun RulesScreen(onBack: () -> Unit, onEdit: (RoutingRule?) -> Unit) {
             }
         }
     }
-}
-
-private fun ruleSummary(rule: RoutingRule): String {
-    val parts = mutableListOf<String>()
-    if (rule.domains.isNotEmpty()) parts += rule.domains.joinToString(", ")
-    if (rule.ipCidrs.isNotEmpty()) parts += rule.ipCidrs.joinToString(", ")
-    if (rule.ports.isNotEmpty()) parts += ":" + rule.ports.joinToString(",")
-    if (rule.protocols.isNotEmpty()) parts += rule.protocols.joinToString("+") { it.name }
-    if (rule.apps.isNotEmpty()) parts += "${rule.apps.size} app(s)"
-    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -671,7 +664,7 @@ private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
                         else -> {
                             val pid = selectedProxyId
                             if (pid == null) {
-                                error = "Choose a proxy first"
+                                error = context.getString(R.string.error_choose_proxy)
                                 return@Button
                             }
                             RouteDecision.Proxy(pid)

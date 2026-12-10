@@ -50,6 +50,13 @@
     <string name="rule_cidrs_hint">Empty = match all IPs. Example: 203.0.113.0/24 or 192.0.2.10</string>
     <string name="rule_ports">Ports (comma separated, e.g. 443, 8000-8100)</string>
     <string name="rule_apps">Apps</string>
+    <string name="rule_app_count">%1$d apps</string>
+
+    <!-- validation -->
+    <string name="error_name_required">Name is required</string>
+    <string name="error_host_required">Host is required</string>
+    <string name="error_port_invalid">Port must be 1-65535</string>
+    <string name="error_choose_proxy">Choose a proxy first</string>
 
     <!-- apps -->
     <string name="apps_loading">Loading installed apps…</string>
