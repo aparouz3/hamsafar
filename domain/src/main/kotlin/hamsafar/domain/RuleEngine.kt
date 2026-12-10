@@ -6,6 +6,9 @@ package hamsafar.domain
  * The TCP/IP layer above the TUN interface fills this in for every new
  * connection before any bytes are forwarded; the rule engine then decides
  * which proxy (if any) carries that flow.
+ *
+ * [domain] is set when [dstIp] came from the fake-DNS pool, i.e. the app
+ * resolved the name locally and the real DNS query never left the device.
  */
 data class FlowInfo(
     val protocol: Protocol,
@@ -23,7 +26,14 @@ data class FlowInfo(
 /**
  * A single routing rule. All non-empty condition lists are AND-combined
  * inside one rule; several rules are evaluated in order and the first
- * match wins.
+ * match wins. A rule with no conditions matches every flow (catch-all).
+ *
+ * Condition forms:
+ *  - apps      exact package names
+ *  - domains   "example.com" | "*.example.com" | ".example.com" (see DomainMatcher)
+ *  - ipCidrs   IPv4/IPv6 literals or CIDRs, bare address treated as /32 or /128
+ *  - ports     "443" and "8000-8100" entries (see PortSet)
+ *  - protocols restrict to TCP and/or UDP; empty = both
  */
 data class RoutingRule(
     val id: String,
@@ -31,92 +41,64 @@ data class RoutingRule(
     val apps: List<String> = emptyList(),
     val domains: List<String> = emptyList(),
     val ipCidrs: List<String> = emptyList(),
-    val ports: List<Int> = emptyList(),
+    val ports: List<String> = emptyList(),
+    val protocols: Set<FlowInfo.Protocol> = emptySet(),
     val action: RouteDecision
 )
 
 /**
- * Ordered rule engine. Stateless; rebuilt whenever rules change.
+ * Ordered rule engine. Conditions are compiled once in the constructor;
+ * [route] is a pure lookup safe to call per flow from the data plane.
  */
 class RuleEngine(
-    private val rules: List<RoutingRule>,
+    rules: List<RoutingRule>,
     private val defaultAction: RouteDecision,
     private val excludedUids: Set<Int> = emptySet()
 ) {
+    private class Compiled(
+        val rule: RoutingRule,
+        val cidrs: List<Cidr>,
+        val ports: PortSet?
+    )
+
+    private val compiled: List<Compiled> = rules
+        .filter { it.enabled }
+        .map { rule ->
+            Compiled(
+                rule = rule,
+                cidrs = rule.ipCidrs.mapNotNull { Cidr.parse(it) },
+                ports = if (rule.ports.isEmpty()) null else PortSet.parse(rule.ports)
+            )
+        }
+
     fun route(flow: FlowInfo): RouteDecision {
         if (flow.uid in excludedUids) return RouteDecision.Direct
 
-        for (rule in rules) {
-            if (!rule.enabled) continue
-            if (matches(rule, flow)) return rule.action
+        for (c in compiled) {
+            if (matches(c, flow)) return c.rule.action
         }
         return defaultAction
     }
 
-    private fun matches(rule: RoutingRule, flow: FlowInfo): Boolean {
+    private fun matches(c: Compiled, flow: FlowInfo): Boolean {
+        val rule = c.rule
+
+        if (rule.protocols.isNotEmpty() && flow.protocol !in rule.protocols) return false
+
         if (rule.apps.isNotEmpty() && (flow.packageName == null || flow.packageName !in rule.apps)) return false
+
         if (rule.domains.isNotEmpty()) {
             val domain = flow.domain ?: return false
-            if (!rule.domains.any { domainMatches(domain, it) }) return false
+            if (rule.domains.none { DomainMatcher.matches(domain, it) }) return false
         }
-        if (rule.ipCidrs.isNotEmpty() && !rule.ipCidrs.any { ipMatches(flow.dstIp, it) }) return false
-        if (rule.ports.isNotEmpty() && flow.dstPort !in rule.ports) return false
+
+        if (rule.ipCidrs.isNotEmpty()) {
+            if (c.cidrs.isEmpty()) return false
+            if (c.cidrs.none { it.contains(flow.dstIp) }) return false
+        }
+
+        if (c.ports != null && !c.ports.contains(flow.dstPort)) return false
+
         return true
-    }
-
-    /**
-     * Domain condition forms (as regex patterns, matching the full domain):
-     *  - "example\\.com"   exact (escaped dot)
-     *  - ".*\\.example\\.com"  any subdomain
-     *  - "keyword"         keyword anywhere (raw string treated as regex)
-     */
-    private fun domainMatches(domain: String, condition: String): Boolean {
-        val d = domain.trimEnd('.').lowercase()
-        val pattern = condition.lowercase()
-        try {
-            return pattern.toRegex().matches(d)
-        } catch (e: Exception) {
-            return d == pattern
-        }
-    }
-
-    /**
-     * IPv4 CIDR match (e.g. "10.0.0.0/8", "192.168.0.0/16").
-     * Only IPv4 implemented for M2; IPv6 handled in M3.
-     */
-    private fun ipMatches(ip: String, cidr: String): Boolean {
-        val parts = cidr.split("/")
-        if (parts.size != 2) return false
-        val baseIp = parts[0]
-        val prefixLen = parts[1].toIntOrNull() ?: return false
-        val ipBytes = ipToBytes(ip)
-        val baseBytes = ipToBytes(baseIp)
-        if (ipBytes == null || baseBytes == null) return false
-
-        // Compare only the first prefixLen bits
-        val fullBytes = prefixLen / 8
-        val remBits = prefixLen % 8
-        for (i in 0 until fullBytes) {
-            if (ipBytes[i] != baseBytes[i]) return false
-        }
-        if (remBits > 0 && fullBytes < 4) {
-            val mask = (0xFF shl (8 - remBits)) and 0xFF
-            val ipByte = ipBytes[fullBytes].toInt() and 0xFF
-            val baseByte = baseBytes[fullBytes].toInt() and 0xFF
-            if ((ipByte and mask) != (baseByte and mask)) return false
-        }
-        return true
-    }
-
-    private fun ipToBytes(ip: String): ByteArray? {
-        val octets = ip.split(".")
-        if (octets.size != 4) return null
-        val arr = ByteArray(4)
-        for (i in 0..3) {
-            val v = octets[i].toIntOrNull()
-            if (v == null || v !in 0..255) return null
-            arr[i] = v.toByte()
-        }
-        return arr
     }
 }

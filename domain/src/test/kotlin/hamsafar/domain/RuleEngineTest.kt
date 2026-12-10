@@ -54,6 +54,16 @@ class RuleEngineTest {
     }
 
     @Test
+    fun catchAllRuleMatchesEverything() {
+        val engine = RuleEngine(
+            rules = listOf(RoutingRule("1", action = proxyA)),
+            defaultAction = block
+        )
+        assertEquals(proxyA, engine.route(flow()))
+        assertEquals(proxyA, engine.route(flow(pkg = null, domain = null, dstIp = "8.8.8.8")))
+    }
+
+    @Test
     fun appPackageMatch() {
         val engine = RuleEngine(
             rules = listOf(RoutingRule("1", action = proxyA, apps = listOf("com.chrome", "com.firefox"))),
@@ -62,23 +72,58 @@ class RuleEngineTest {
         assertEquals(proxyA, engine.route(flow(pkg = "com.chrome")))
         assertEquals(proxyA, engine.route(flow(pkg = "com.firefox")))
         assertEquals(direct, engine.route(flow(pkg = "com.other")))
+        // unknown uid/package never matches an app rule
+        assertEquals(direct, engine.route(flow(pkg = null)))
     }
 
     @Test
-    fun domainMatch() {
+    fun domainExactMatch() {
         val engine = RuleEngine(
-            rules = listOf(RoutingRule("1", action = proxyA, domains = listOf("example\\.com", "test\\.org"))),
+            rules = listOf(RoutingRule("1", action = proxyA, domains = listOf("example.com", "test.org"))),
             defaultAction = direct
         )
         assertEquals(proxyA, engine.route(flow(domain = "example.com")))
-        assertEquals(proxyA, engine.route(flow(domain = "test.org")))
+        assertEquals(proxyA, engine.route(flow(domain = "TEST.org.")))
+        assertEquals(direct, engine.route(flow(domain = "sub.example.com")))
         assertEquals(direct, engine.route(flow(domain = "other.net")))
+    }
+
+    @Test
+    fun domainWildcardSubdomainsOnly() {
+        val engine = RuleEngine(
+            rules = listOf(RoutingRule("1", action = proxyA, domains = listOf("*.example.com"))),
+            defaultAction = direct
+        )
+        assertEquals(proxyA, engine.route(flow(domain = "www.example.com")))
+        assertEquals(proxyA, engine.route(flow(domain = "a.b.example.com")))
+        assertEquals(direct, engine.route(flow(domain = "example.com")))
+        assertEquals(direct, engine.route(flow(domain = "badexample.com")))
+    }
+
+    @Test
+    fun domainSuffixCoversApexAndSubdomains() {
+        val engine = RuleEngine(
+            rules = listOf(RoutingRule("1", action = proxyA, domains = listOf(".example.com"))),
+            defaultAction = direct
+        )
+        assertEquals(proxyA, engine.route(flow(domain = "example.com")))
+        assertEquals(proxyA, engine.route(flow(domain = "api.example.com")))
+        assertEquals(direct, engine.route(flow(domain = "example.org")))
+    }
+
+    @Test
+    fun domainRuleNeedsKnownDomain() {
+        val engine = RuleEngine(
+            rules = listOf(RoutingRule("1", action = proxyA, domains = listOf("example.com"))),
+            defaultAction = direct
+        )
+        assertEquals(direct, engine.route(flow(domain = null)))
     }
 
     @Test
     fun andCombination() {
         val engine = RuleEngine(
-            rules = listOf(RoutingRule("1", action = proxyA, apps = listOf("com.chrome"), domains = listOf("example\\.com"))),
+            rules = listOf(RoutingRule("1", action = proxyA, apps = listOf("com.chrome"), domains = listOf("example.com"))),
             defaultAction = direct
         )
         assertEquals(proxyA, engine.route(flow(pkg = "com.chrome", domain = "example.com")))
@@ -97,14 +142,29 @@ class RuleEngineTest {
     }
 
     @Test
-    fun portMatch() {
+    fun portMatchAndRanges() {
         val engine = RuleEngine(
-            rules = listOf(RoutingRule("1", action = proxyA, ports = listOf(443, 80))),
+            rules = listOf(RoutingRule("1", action = proxyA, ports = listOf("443", "80", "8000-8100"))),
             defaultAction = direct
         )
         assertEquals(proxyA, engine.route(flow(dstPort = 443)))
         assertEquals(proxyA, engine.route(flow(dstPort = 80)))
+        assertEquals(proxyA, engine.route(flow(dstPort = 8050)))
         assertEquals(direct, engine.route(flow(dstPort = 22)))
+        assertEquals(direct, engine.route(flow(dstPort = 8101)))
+    }
+
+    @Test
+    fun protocolCondition() {
+        val engine = RuleEngine(
+            rules = listOf(
+                RoutingRule("1", action = proxyA, protocols = setOf(FlowInfo.Protocol.UDP), ports = listOf("443")),
+                RoutingRule("2", action = proxyB)
+            ),
+            defaultAction = direct
+        )
+        assertEquals(proxyA, engine.route(flow(protocol = FlowInfo.Protocol.UDP, dstPort = 443)))
+        assertEquals(proxyB, engine.route(flow(protocol = FlowInfo.Protocol.TCP, dstPort = 443)))
     }
 
     @Test
@@ -116,5 +176,26 @@ class RuleEngineTest {
         assertEquals(proxyA, engine.route(flow(dstIp = "10.1.2.3")))
         assertEquals(proxyA, engine.route(flow(dstIp = "192.168.5.6")))
         assertEquals(direct, engine.route(flow(dstIp = "172.16.0.1")))
+    }
+
+    @Test
+    fun ipCidrIpv6() {
+        val engine = RuleEngine(
+            rules = listOf(RoutingRule("1", action = proxyA, ipCidrs = listOf("2001:db8::/32", "::1"))),
+            defaultAction = direct
+        )
+        assertEquals(proxyA, engine.route(flow(dstIp = "2001:db8:1234::1")))
+        assertEquals(proxyA, engine.route(flow(dstIp = "::1")))
+        assertEquals(direct, engine.route(flow(dstIp = "2001:db9::1")))
+        assertEquals(direct, engine.route(flow(dstIp = "10.0.0.1")))
+    }
+
+    @Test
+    fun invalidCidrRuleNeverMatches() {
+        val engine = RuleEngine(
+            rules = listOf(RoutingRule("1", action = proxyA, ipCidrs = listOf("not-an-ip"))),
+            defaultAction = direct
+        )
+        assertEquals(direct, engine.route(flow()))
     }
 }
