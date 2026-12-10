@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">Hamsafar</string>
+    <string name="vpn_connect">Connect</string>
+    <string name="vpn_disconnect">Disconnect</string>
+    <string name="vpn_state_idle">Disconnected</string>
+    <string name="vpn_state_starting">Connecting…</string>
+    <string name="vpn_state_running">Connected</string>
+    <string name="vpn_state_stopping">Disconnecting…</string>
+    <string name="vpn_state_error">Error: %1$s</string>
+    <string name="vpn_permission_denied">VPN permission denied</string>
 </resources>

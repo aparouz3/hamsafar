@@ -1,0 +1,229 @@
+package hamsafar.app.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.core.app.NotificationCompat
+import hamsafar.app.MainActivity
+import hamsafar.domain.FlowInfo
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Owns the single Android VPN slot. Establishes the TUN interface, feeds
+ * it to [TunnelEngine], and keeps [RoutingSnapshot]s flowing from the
+ * repositories into the engine.
+ *
+ * [onRevoke] is the only correct teardown hook: the system calls it when
+ * the user revokes permission or another VPN takes the slot.
+ */
+class HamsafarVpnService : VpnService() {
+
+    companion object {
+        private const val CHANNEL_ID = "vpn_status"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_START = "hamsafar.app.vpn.START"
+        private const val ACTION_STOP = "hamsafar.app.vpn.STOP"
+
+        const val TUN_ADDRESS = "10.10.0.1"
+        const val FAKE_DNS_ADDRESS = "10.10.0.2"
+        const val UPSTREAM_DNS = "8.8.8.8"
+        const val UPSTREAM_DNS_FALLBACK = "1.1.1.1"
+
+        fun startIntent(context: Context): Intent =
+            Intent(context, HamsafarVpnService::class.java).setAction(ACTION_START)
+
+        fun stopIntent(context: Context): Intent =
+            Intent(context, HamsafarVpnService::class.java).setAction(ACTION_STOP)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var engine: TunnelEngine? = null
+    private var tunFd: ParcelFileDescriptor? = null
+    @Volatile
+    private var currentSnapshot: RoutingSnapshot = RoutingSnapshot.empty()
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                shutdown()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            else -> {
+                VpnStatus.set(VpnStatus.State.STARTING)
+                scope.launch {
+                    try {
+                        startTunnel()
+                        VpnStatus.markStarted()
+                    } catch (t: Throwable) {
+                        VpnStatus.set(VpnStatus.State.ERROR, t.message)
+                        stopSelf()
+                    }
+                }
+                return START_STICKY
+            }
+        }
+    }
+
+    override fun onRevoke() {
+        shutdown()
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        shutdown()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun startTunnel() {
+        // Foreground first: startService() explicitly, but the platform
+        // still expects the notification promptly after work begins.
+        startForegroundWithNotification()
+
+        val app = applicationContext as hamsafar.app.HamsafarApp
+        val container = app.container
+
+        val fd = Builder()
+            .setSession("Hamsafar")
+            .setMtu(TunnelEngine.MTU)
+            .addAddress(TUN_ADDRESS, 32)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer(FAKE_DNS_ADDRESS)
+            .addDisallowedApplication(packageName)
+            .setBlocking(true)
+            .establish() ?: throw IllegalStateException("VpnService.Builder.establish() returned null (permission?)")
+
+        tunFd = fd
+
+        val source = RoutingSnapshotSource(container.rules, container.proxies, container.settings)
+        scope.launch {
+            source.observe().collect { snap ->
+                currentSnapshot = snap
+                engine?.updateSnapshot(snap)
+            }
+        }
+
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val uidLookup: (FlowInfo.Protocol, String, Int, String, Int) -> Int = { proto, srcIp, srcPort, dstIp, dstPort ->
+            lookupUid(cm, proto, srcIp, srcPort, dstIp, dstPort)
+        }
+        val pkgLookup: (Int) -> String? = { uid ->
+            try {
+                packageManager.getPackagesForUid(uid)?.firstOrNull()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val eng = TunnelEngine(
+            tunIn = FileInputStream(fd.fileDescriptor),
+            tunOut = FileOutputStream(fd.fileDescriptor),
+            fakeDns = FakeDnsHolder.instance,
+            uidLookup = uidLookup,
+            packageLookup = pkgLookup,
+            protectSocket = { s -> protect(s) },
+            protectDatagram = { s -> protect(s) },
+            fakeDnsAddress = FAKE_DNS_ADDRESS,
+            upstreamDns = listOf(UPSTREAM_DNS, UPSTREAM_DNS_FALLBACK),
+            log = { msg -> android.util.Log.d("HamsafarVpn", msg) }
+        )
+        eng.updateSnapshot(currentSnapshot)
+        engine = eng
+        eng.start()
+    }
+
+    private fun startForegroundWithNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, "VPN status", NotificationManager.IMPORTANCE_LOW
+            )
+            nm.createNotificationChannel(channel)
+        }
+        val openIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Hamsafar is connected")
+            .setContentText("Routing traffic through your proxies")
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun shutdown() {
+        VpnStatus.set(VpnStatus.State.STOPPING)
+        try {
+            engine?.stop()
+        } catch (_: Exception) {
+        }
+        engine = null
+        try {
+            tunFd?.close()
+        } catch (_: IOException) {
+        }
+        tunFd = null
+        FakeDnsHolder.clear()
+        VpnStatus.reset()
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * API 29+: `ConnectivityManager.getConnectionOwnerUid` attributes a
+     * socket address to the owning UID without `QUERY_ALL_PACKAGES`.
+     * Older devices return -1 (unknown); per-app rules simply won't match
+     * there, which is documented rather than faked.
+     */
+    private fun lookupUid(
+        cm: ConnectivityManager,
+        proto: FlowInfo.Protocol,
+        srcIp: String,
+        srcPort: Int,
+        dstIp: String,
+        dstPort: Int
+    ): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
+        return try {
+            val ipProto = when (proto) {
+                FlowInfo.Protocol.TCP -> android.system.OsConstants.IPPROTO_TCP
+                FlowInfo.Protocol.UDP -> android.system.OsConstants.IPPROTO_UDP
+            }
+            cm.getConnectionOwnerUid(
+                ipProto,
+                InetSocketAddress(android.net.InetAddresses.parseNumericAddress(srcIp), srcPort),
+                InetSocketAddress(android.net.InetAddresses.parseNumericAddress(dstIp), dstPort)
+            )
+        } catch (_: Exception) {
+            -1
+        }
+    }
+}

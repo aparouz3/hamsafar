@@ -1,0 +1,601 @@
+package hamsafar.app.vpn
+
+import hamsafar.domain.DnsMode
+import hamsafar.domain.FakeDns
+import hamsafar.domain.FlowInfo
+import hamsafar.domain.ProxyType
+import hamsafar.domain.RouteDecision
+import hamsafar.domain.net.DnsCodec
+import hamsafar.domain.net.FlowKey
+import hamsafar.domain.net.HttpConnect
+import hamsafar.domain.net.IpPacket
+import hamsafar.domain.net.ProxyDialException
+import hamsafar.domain.net.Socks5
+import hamsafar.domain.net.TcpRelay
+import java.io.Closeable
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+/**
+ * The data plane: reads IPv4 packets off the TUN fd, terminates TCP in
+ * userspace with [TcpRelay], relays UDP with per-flow datagram sockets,
+ * answers DNS locally in fake-IP mode, and routes every flow through the
+ * current [RoutingSnapshot] to DIRECT / a SOCKS5 or HTTP proxy / BLOCK.
+ *
+ * Threading: one reader thread (TUN → dispatch), one writer thread
+ * (queue → TUN), one dialer pool, one reader thread per live TCP flow,
+ * one reader thread per live UDP flow, and one housekeeping thread.
+ * All per-flow state is confined to the flow's lock.
+ */
+class TunnelEngine(
+    private val tunIn: FileInputStream,
+    private val tunOut: FileOutputStream,
+    private val fakeDns: FakeDns,
+    private val uidLookup: (FlowInfo.Protocol, srcIp: String, srcPort: Int, dstIp: String, dstPort: Int) -> Int,
+    private val packageLookup: (Int) -> String?,
+    private val protectSocket: (Socket) -> Boolean,
+    private val protectDatagram: (DatagramSocket) -> Boolean,
+    private val fakeDnsAddress: String,
+    private val upstreamDns: List<String>,
+    private val log: (String) -> Unit = {}
+) {
+    companion object {
+        const val MTU = 1500
+        private const val MAX_READ = 32767
+        private const val WRITE_QUEUE = 512
+        private const val DNS_TTL_SEC = 3600
+        private const val UDP_IDLE_MS = 120_000L
+        private const val HOUSEKEEPING_MS = 1_000L
+        private const val DIAL_TIMEOUT_MS = 15_000
+    }
+
+    private val running = AtomicBoolean(false)
+    private val writeQueue = LinkedBlockingQueue<ByteArray>(WRITE_QUEUE)
+    private val tcpFlows = ConcurrentHashMap<FlowKey, TcpFlow>()
+    private val udpFlows = ConcurrentHashMap<FlowKey, UdpFlow>()
+    private val dialers: ExecutorService = Executors.newFixedThreadPool(8)
+    private val flowCountRef = AtomicInteger(0)
+    private var reader: Thread? = null
+    private var writer: Thread? = null
+    private var housekeeper: Thread? = null
+
+    @Volatile
+    private var snapshot: RoutingSnapshot = RoutingSnapshot.empty()
+
+    fun updateSnapshot(next: RoutingSnapshot) {
+        snapshot = next
+    }
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        writer = thread(name = "hamsafar-tun-write") { writeLoop() }
+        housekeeper = thread(name = "hamsafar-housekeeping") { housekeepingLoop() }
+        reader = thread(name = "hamsafar-tun-read") { readLoop() }
+    }
+
+    /** Stops all threads and closes every live flow. Safe to call twice. */
+    fun stop() {
+        if (!running.compareAndSet(true, false)) return
+        reader?.interrupt()
+        writer?.interrupt()
+        housekeeper?.interrupt()
+        for (flow in tcpFlows.values) flow.close()
+        for (flow in udpFlows.values) flow.close()
+        tcpFlows.clear()
+        udpFlows.clear()
+        dialers.shutdownNow()
+        try {
+            tunIn.close()
+        } catch (_: IOException) {
+        }
+        try {
+            tunOut.close()
+        } catch (_: IOException) {
+        }
+        flowCountRef.set(0)
+    }
+
+    // ------------------------------------------------------------------ TUN
+
+    private fun readLoop() {
+        val buf = ByteArray(MAX_READ)
+        try {
+            while (running.get()) {
+                val n = tunIn.read(buf)
+                if (n <= 0) {
+                    if (n < 0) break else continue
+                }
+                dispatch(buf, n)
+            }
+        } catch (_: IOException) {
+            // fd closed under us during stop(); normal shutdown path
+        } catch (t: Throwable) {
+            log("tun read loop died: ${t.message}")
+        }
+    }
+
+    private fun dispatch(buf: ByteArray, length: Int) {
+        val p = IpPacket.parse(buf, length) ?: return
+        when (p.protocol) {
+            IpPacket.PROTO_TCP -> dispatchTcp(buf, p)
+            IpPacket.PROTO_UDP -> dispatchUdp(buf, p)
+            else -> Unit // ICMP and friends: dropped
+        }
+    }
+
+    private fun dispatchTcp(buf: ByteArray, p: IpPacket.Parsed) {
+        val seg = IpPacket.tcp(p) ?: return
+        val key = FlowKey(p.srcIp, seg.srcPort, p.dstIp, seg.dstPort, IpPacket.PROTO_TCP)
+
+        val existing = tcpFlows[key]
+        if (existing != null) {
+            existing.feed(buf, seg)
+            return
+        }
+
+        if (!seg.syn) {
+            // No session for a non-SYN segment: tell the client it is gone.
+            writeTun(
+                IpPacket.buildRst(
+                    srcIp = key.dstIp, dstIp = key.srcIp,
+                    srcPort = key.dstPort, dstPort = key.srcPort,
+                    seq = seg.ackNum, ackNum = seg.seq + seg.payloadLength + (if (seg.fin) 1 else 0)
+                )
+            )
+            return
+        }
+
+        val flow = TcpFlow(key, seg.seq)
+        if (tcpFlows.putIfAbsent(key, flow) == null) {
+            flow.start()
+        }
+    }
+
+    private fun dispatchUdp(buf: ByteArray, p: IpPacket.Parsed) {
+        val dg = IpPacket.udp(p) ?: return
+        val payload = buf.copyOfRange(dg.payloadOffset, dg.payloadOffset + dg.payloadLength)
+
+        if (p.dstIp == fakeDnsAddress && dg.dstPort == 53) {
+            answerDns(p, dg, payload, buf)
+            return
+        }
+
+        val key = FlowKey(p.srcIp, dg.srcPort, p.dstIp, dg.dstPort, IpPacket.PROTO_UDP)
+        val existing = udpFlows[key]
+        if (existing != null) {
+            existing.send(payload)
+            return
+        }
+
+        val flow = UdpFlow(key)
+        if (udpFlows.putIfAbsent(key, flow) == null) {
+            flow.start(payload)
+        }
+    }
+
+    private fun writeTun(packet: ByteArray) {
+        if (!writeQueue.offer(packet)) {
+            // Queue full: drop the newest packet, the stack retransmits.
+            log("write queue full, dropping packet")
+        }
+    }
+
+    private fun writeLoop() {
+        try {
+            while (running.get()) {
+                val packet = writeQueue.poll(500, TimeUnit.MILLISECONDS) ?: continue
+                tunOut.write(packet)
+                tunOut.flush()
+            }
+        } catch (_: IOException) {
+            // tun fd closed during stop()
+        } catch (_: InterruptedException) {
+            // stop() was called
+        } catch (t: Throwable) {
+            log("tun write loop died: ${t.message}")
+        }
+    }
+
+    // ------------------------------------------------------------- routing
+
+    private fun flowInfo(key: FlowKey, protocol: FlowInfo.Protocol): FlowInfo {
+        val uid = uidLookup(protocol, key.srcIp, key.srcPort, key.dstIp, key.dstPort)
+        val pkg = if (uid >= 0) packageLookup(uid) else null
+        val domain = fakeDns.reverseLookup(key.dstIp)
+        return FlowInfo(
+            protocol = protocol,
+            srcIp = key.srcIp,
+            dstIp = key.dstIp,
+            srcPort = key.srcPort,
+            dstPort = key.dstPort,
+            uid = uid,
+            packageName = pkg,
+            domain = domain
+        )
+    }
+
+    private fun hostFor(key: FlowKey): String = fakeDns.reverseLookup(key.dstIp) ?: key.dstIp
+
+    // ------------------------------------------------------------------ TCP
+
+    private inner class TcpFlow(val key: FlowKey, private val synSeq: Int) : TcpRelay.Sink {
+        private val lock = Any()
+        private var relay: TcpRelay? = null
+        private var socket: Socket? = null
+        private val dead = AtomicBoolean(false)
+
+        fun start() {
+            bumpFlows(1)
+            try {
+                dialers.execute { dial() }
+            } catch (e: Exception) {
+                log("dial rejected: ${e.message}")
+                sendRstToClient()
+                finishQuietly()
+            }
+        }
+
+        fun feed(buf: ByteArray, seg: IpPacket.Tcp) {
+            synchronized(lock) {
+                relay?.onSegment(buf, seg)
+            }
+        }
+
+        private fun dial() {
+            if (!running.get()) {
+                finishQuietly()
+                return
+            }
+            val flow = flowInfo(key, FlowInfo.Protocol.TCP)
+            when (val decision = snapshot.route(flow)) {
+                RouteDecision.Block -> {
+                    log("block TCP ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    sendRstToClient()
+                    finishQuietly()
+                }
+
+                is RouteDecision.Proxy -> dialProxy(decision.profileId, flow)
+                RouteDecision.Direct -> dialDirect(flow)
+            }
+        }
+
+        private fun dialProxy(profileId: String, flow: FlowInfo) {
+            val profile = snapshot.proxy(profileId)
+            if (profile == null) {
+                log("proxy $profileId missing/disabled, refusing TCP flow")
+                sendRstToClient()
+                finishQuietly()
+                return
+            }
+            var s: Socket? = null
+            try {
+                s = Socket()
+                if (!protectSocket(s)) {
+                    throw ProxyDialException("protect() failed for proxy socket")
+                }
+                s.connect(InetSocketAddress(profile.host, profile.port), DIAL_TIMEOUT_MS)
+                s.soTimeout = DIAL_TIMEOUT_MS
+                val ins = s.getInputStream()
+                val outs = s.getOutputStream()
+                val target = hostFor(key)
+                when (profile.type) {
+                    ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, target, key.dstPort)
+                    ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, target, key.dstPort)
+                }
+                s.soTimeout = 0
+                attachSocket(s, "proxy ${profile.name} ${flow.dstIp}:${flow.dstPort}")
+            } catch (e: Exception) {
+                closeQuietly(s)
+                log("proxy dial failed (${profile.name}) ${flow.dstIp}:${flow.dstPort}: ${e.message}")
+                sendRstToClient()
+                finishQuietly()
+            }
+        }
+
+        private fun dialDirect(flow: FlowInfo) {
+            var s: Socket? = null
+            try {
+                s = Socket()
+                if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
+                s.connect(InetSocketAddress(key.dstIp, key.dstPort), DIAL_TIMEOUT_MS)
+                s.soTimeout = 0
+                attachSocket(s, "direct ${flow.dstIp}:${flow.dstPort}")
+            } catch (e: Exception) {
+                closeQuietly(s)
+                log("direct dial failed ${flow.dstIp}:${flow.dstPort}: ${e.message}")
+                sendRstToClient()
+                finishQuietly()
+            }
+        }
+
+        /** Socket is connected and tunneled; answers the client's SYN. */
+        private fun attachSocket(s: Socket, what: String) {
+            synchronized(lock) {
+                if (dead.get()) {
+                    closeQuietly(s)
+                    return
+                }
+                socket = s
+                relay = TcpRelay(
+                    flow = key,
+                    clientIsn = synSeq,
+                    mtu = MTU,
+                    sink = this,
+                    emit = { packet -> writeTun(packet) }
+                )
+            }
+            log("open TCP $what")
+            thread(name = "hamsafar-tcp-read") { readUpstream(s) }
+        }
+
+        private fun readUpstream(s: Socket) {
+            val buf = ByteArray(16384)
+            try {
+                val ins = s.getInputStream()
+                while (!dead.get()) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    synchronized(lock) { relay?.onUpstreamData(buf, 0, n) }
+                }
+            } catch (_: IOException) {
+            } finally {
+                synchronized(lock) { relay?.onUpstreamClosed() }
+                // Downstream EOF: our side is done; the client's FIN tears
+                // down the relay and removeFlow closes the socket.
+            }
+        }
+
+        // TcpRelay.Sink
+        override fun write(data: ByteArray, off: Int, len: Int) {
+            try {
+                socket?.getOutputStream()?.let { out ->
+                    out.write(data, off, len)
+                    out.flush()
+                }
+            } catch (e: IOException) {
+                log("upstream write failed: ${e.message}")
+                sendRstToClient()
+                finishQuietly()
+            }
+        }
+
+        override fun close() {
+            dead.set(true)
+            synchronized(lock) {
+                relay = null
+                closeQuietly(socket)
+                socket = null
+            }
+            removeFlow(this)
+        }
+
+        fun tick(nowMs: Long) {
+            var done = false
+            synchronized(lock) {
+                val r = relay
+                if (r != null) {
+                    r.tick(nowMs)
+                    done = r.closed
+                }
+            }
+            if (done) {
+                synchronized(lock) {
+                    closeQuietly(socket)
+                    socket = null
+                }
+                removeFlow(this)
+            }
+        }
+
+        private fun sendRstToClient() {
+            writeTun(
+                IpPacket.buildRst(
+                    srcIp = key.dstIp, dstIp = key.srcIp,
+                    srcPort = key.dstPort, dstPort = key.srcPort,
+                    seq = 0, ackNum = synSeq + 1
+                )
+            )
+        }
+
+        private fun finishQuietly() {
+            dead.set(true)
+            synchronized(lock) {
+                closeQuietly(socket)
+                socket = null
+                relay = null
+            }
+            removeFlow(this)
+        }
+    }
+
+    private fun removeFlow(flow: TcpFlow) {
+        if (tcpFlows.remove(flow.key, flow)) bumpFlows(-1)
+    }
+
+    // ------------------------------------------------------------------ UDP
+
+    private inner class UdpFlow(val key: FlowKey) {
+        @Volatile
+        private var lastActiveMs: Long = System.currentTimeMillis()
+        private var socket: DatagramSocket? = null
+        private val dead = AtomicBoolean(false)
+        private var thread: Thread? = null
+
+        fun start(firstPayload: ByteArray) {
+            bumpFlows(1)
+            val s = try {
+                DatagramSocket()
+            } catch (e: Exception) {
+                log("udp socket failed: ${e.message}")
+                removeUdp(this)
+                return
+            }
+            if (!protectDatagram(s)) {
+                log("protect() failed for udp socket")
+                closeQuietly(s)
+                removeUdp(this)
+                return
+            }
+            socket = s
+            thread = thread(name = "hamsafar-udp-${key.dstPort}") { loop(s) }
+            send(firstPayload)
+        }
+
+        fun send(payload: ByteArray) {
+            lastActiveMs = System.currentTimeMillis()
+            val s = socket ?: return
+            try {
+                val addr = InetAddress.getByName(key.dstIp) // literal IP: no DNS
+                s.send(DatagramPacket(payload, payload.size, addr, key.dstPort))
+            } catch (e: IOException) {
+                log("udp send failed: ${e.message}")
+            }
+        }
+
+        private fun loop(s: DatagramSocket) {
+            val buf = ByteArray(65535)
+            try {
+                while (!dead.get() && running.get()) {
+                    val packet = DatagramPacket(buf, buf.size)
+                    s.receive(packet)
+                    lastActiveMs = System.currentTimeMillis()
+                    val reply = IpPacket.buildUdp(
+                        srcIp = key.dstIp, dstIp = key.srcIp,
+                        srcPort = key.dstPort, dstPort = key.srcPort,
+                        payload = buf, payloadOff = packet.offset, payloadLen = packet.length
+                    )
+                    writeTun(reply)
+                }
+            } catch (_: IOException) {
+            } finally {
+                removeUdp(this)
+            }
+        }
+
+        fun idleFor(nowMs: Long): Long = nowMs - lastActiveMs
+
+        fun close() {
+            dead.set(true)
+            closeQuietly(socket)
+            thread?.interrupt()
+            removeUdp(this)
+        }
+    }
+
+    private fun removeUdp(flow: UdpFlow) {
+        if (udpFlows.remove(flow.key, flow)) bumpFlows(-1)
+    }
+
+    // ------------------------------------------------------------------ DNS
+
+    /**
+     * Answers DNS to the fake server address. FAKE_IP: allocate a synthetic
+     * A for A-queries, empty NOERROR for the rest. ROUTED: forward the raw
+     * query to the configured upstream resolvers over protected sockets.
+     */
+    private fun answerDns(p: IpPacket.Parsed, dg: IpPacket.Udp, payload: ByteArray, raw: ByteArray) {
+        val q = DnsCodec.parseQuery(raw, dg.payloadOffset, dg.payloadLength)
+        if (q == null) {
+            log("malformed DNS query dropped")
+            return
+        }
+        when (snapshot.settings.dnsMode) {
+            DnsMode.FAKE_IP -> {
+                val addr = if (q.type == DnsCodec.TYPE_A) fakeDns.resolve(q.name) else null
+                // DnsCodec works on the raw datagram starting at offset 0;
+                // `payload` already starts there, but `q.endOffset` is an
+                // absolute offset into the IP buffer. Rebase it.
+                val localQ = q.copy(endOffset = q.endOffset - dg.payloadOffset)
+                val resp = DnsCodec.buildResponse(payload, payload.size, localQ, addr, DNS_TTL_SEC)
+                writeTun(
+                    IpPacket.buildUdp(
+                        srcIp = fakeDnsAddress, dstIp = p.srcIp,
+                        srcPort = 53, dstPort = dg.srcPort,
+                        payload = resp
+                    )
+                )
+            }
+
+            DnsMode.ROUTED -> forwardDns(payload, p.srcIp, dg.srcPort)
+        }
+    }
+
+    private fun forwardDns(query: ByteArray, clientIp: String, clientPort: Int) {
+        try {
+            dialers.execute {
+                for (server in upstreamDns) {
+                    var s: DatagramSocket? = null
+                    try {
+                        s = DatagramSocket()
+                        if (!protectDatagram(s)) continue
+                        s.soTimeout = 3000
+                        val addr = InetAddress.getByName(server)
+                        s.send(DatagramPacket(query, query.size, addr, 53))
+                        val buf = ByteArray(65535)
+                        val resp = DatagramPacket(buf, buf.size)
+                        s.receive(resp)
+                        writeTun(
+                            IpPacket.buildUdp(
+                                srcIp = fakeDnsAddress, dstIp = clientIp,
+                                srcPort = 53, dstPort = clientPort,
+                                payload = buf, payloadOff = resp.offset, payloadLen = resp.length
+                            )
+                        )
+                        return@execute
+                    } catch (_: IOException) {
+                        // try the next resolver
+                    } finally {
+                        closeQuietly(s)
+                    }
+                }
+                log("all upstream DNS servers failed")
+            }
+        } catch (e: Exception) {
+            log("dns forward rejected: ${e.message}")
+        }
+    }
+
+    // ----------------------------------------------------------- maintenance
+
+    private fun housekeepingLoop() {
+        try {
+            while (running.get()) {
+                Thread.sleep(HOUSEKEEPING_MS)
+                val now = System.currentTimeMillis()
+                for (flow in tcpFlows.values) flow.tick(now)
+                for (flow in udpFlows.values) {
+                    if (flow.idleFor(now) > UDP_IDLE_MS) flow.close()
+                }
+                fakeDns.evictExpired(now)
+                VpnStatus.setFlows(flowCountRef.get())
+            }
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun bumpFlows(delta: Int) {
+        VpnStatus.setFlows(flowCountRef.addAndGet(delta).coerceAtLeast(0))
+    }
+
+    private fun closeQuietly(c: Closeable?) {
+        try {
+            c?.close()
+        } catch (_: IOException) {
+        }
+    }
+}
