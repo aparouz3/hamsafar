@@ -48,4 +48,4 @@ class ProxyRepository(private val dao: ProxyDao) {
 
 /** Proxy ids referenced by PROXY rules; used to block deleting a proxy in use. */
 fun List<RoutingRule>.referencedProxyIds(): Set<String> =
-    mapNotNull { (it.action as? RouteDecision.Proxy)?.id }.toSet()
+    mapNotNull { (it.action as? RouteDecision.Proxy)?.profileId }.toSet()

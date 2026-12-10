@@ -43,7 +43,7 @@ fun RoutingRule.toEntity(position: Int): RuleEntity {
     val (type, proxyId) = when (val a = action) {
         RouteDecision.Direct -> ACTION_DIRECT to null
         RouteDecision.Block -> ACTION_BLOCK to null
-        is RouteDecision.Proxy -> ACTION_PROXY to a.id
+        is RouteDecision.Proxy -> ACTION_PROXY to a.profileId
     }
     return RuleEntity(
         id = id,
