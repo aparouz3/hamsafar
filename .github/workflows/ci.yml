@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 env:
-  # CI overrides the conservative limits committed in gradle.properties
+  # CI overrides the conservative limits committed in gradle.properties.
+  # org.gradle.jvmargs on the command line wins over gradle.properties.
   GRADLE_OPTS: "-Xmx1536m -XX:MaxMetaspaceSize=512m"
 
 jobs:
@@ -39,16 +40,16 @@ jobs:
           cache-read-only: false
 
       - name: Unit tests (pure-JVM domain module)
-        run: ./gradlew :domain:test --max-workers=2
+        run: ./gradlew :domain:test --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1024m"
 
       - name: Unit tests (app module)
-        run: ./gradlew :app:testDebugUnitTest --max-workers=2
+        run: ./gradlew :app:testDebugUnitTest --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1024m"
 
       - name: Lint
-        run: ./gradlew :app:lintDebug --max-workers=2
+        run: ./gradlew :app:lintDebug --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1024m"
 
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --max-workers=2
+        run: ./gradlew :app:assembleDebug --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1024m"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
