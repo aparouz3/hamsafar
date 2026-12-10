@@ -36,7 +36,7 @@ android {
     lint {
         abortOnError = true
         // Every string is translated into values-fa; a missing one is a bug.
-        warningsAsErrors += "MissingTranslation"
+        error += "MissingTranslation"
     }
 }
 
