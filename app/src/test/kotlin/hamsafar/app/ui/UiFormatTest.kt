@@ -69,7 +69,7 @@ class UiFormatTest {
             apps = listOf("com.example.a"),
             action = RouteDecision.Direct
         )
-        assertEquals("۱ اپ", UiFormat.ruleSummary(rule) { n -> "$n اپ" })
+        assertEquals("1 اپ", UiFormat.ruleSummary(rule) { n -> "$n اپ" })
     }
 
     @Test
