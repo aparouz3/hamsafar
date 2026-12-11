@@ -67,6 +67,7 @@ class TunnelEngine(
     }
 
     private val running = AtomicBoolean(false)
+    private var v6DropCount = 0
     private val writeQueue = LinkedBlockingQueue<ByteArray>(WRITE_QUEUE)
     private val tcpFlows = ConcurrentHashMap<FlowKey, TcpFlow>()
     private val udpFlows = ConcurrentHashMap<FlowKey, UdpFlow>()
@@ -258,6 +259,15 @@ class TunnelEngine(
     }
 
     private fun dispatch(buf: ByteArray, length: Int) {
+        // Diagnostic: non-IPv4 never reaches the log otherwise. If a device
+        // sends v6 DNS/QUIC into the TUN, this stays invisible unless counted.
+        if (length > 0 && (buf[0].toInt() ushr 4) == 6) {
+            v6DropCount++
+            if (v6DropCount <= 5 || v6DropCount % 100 == 0) {
+                log("drop IPv6 packet (#$v6DropCount)")
+            }
+            return
+        }
         val p = IpPacket.parse(buf, length) ?: return
         when (p.protocol) {
             IpPacket.PROTO_TCP -> dispatchTcp(buf, p)
@@ -305,6 +315,7 @@ class TunnelEngine(
             // would otherwise get filtered answers — on Iranian ISPs
             // blocked domains resolve to the 10.10.34.x sinkhole — and then
             // hang dialing dead IPs.
+            log("dns-in ${p.srcIp}:${dg.srcPort} -> ${p.dstIp}:53")
             answerDns(p, dg, payload, buf)
             return
         }

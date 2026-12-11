@@ -226,7 +226,8 @@ class HamsafarVpnService : VpnService() {
         val localPort = currentSnapshot.settings.effectiveLocalProxyPort()
         engine = eng
         eng.start()
-        tunnelLog("tunnel up: $TUN_ADDRESS, fake dns $FAKE_DNS_ADDRESS, socks 127.0.0.1:$localPort")
+        val dnsMode = currentSnapshot.settings.dnsMode
+        tunnelLog("tunnel up: $TUN_ADDRESS, fake dns $FAKE_DNS_ADDRESS, dns mode=$dnsMode, socks 127.0.0.1:$localPort")
 
         // Local SOCKS5: other apps point at 127.0.0.1:<settings port> and
         // get the same route table without the TUN path. Best effort — a
