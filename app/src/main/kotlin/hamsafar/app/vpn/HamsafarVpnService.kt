@@ -42,8 +42,11 @@ class HamsafarVpnService : VpnService() {
         private const val ACTION_START = "hamsafar.app.vpn.START"
         private const val ACTION_STOP = "hamsafar.app.vpn.STOP"
 
-        const val TUN_ADDRESS = "10.10.0.1"
-        const val FAKE_DNS_ADDRESS = "10.10.0.2"
+        // Outside 10.0.0.0/8 on purpose: the ISP DNS sinkhole (10.10.34.x)
+        // lives in the same old range, and the LAN-bypass exclusion matched
+        // both tunnel internals and sinkhole addresses by accident.
+        const val TUN_ADDRESS = "172.19.0.1"
+        const val FAKE_DNS_ADDRESS = "172.19.0.2"
         const val UPSTREAM_DNS = "8.8.8.8"
         const val UPSTREAM_DNS_FALLBACK = "1.1.1.1"
         const val UPSTREAM_DNS_TERTIARY = "9.9.9.9"
@@ -152,7 +155,7 @@ class HamsafarVpnService : VpnService() {
         val builder = Builder()
             .setSession("Hamsafar")
             .setMtu(TunnelEngine.MTU)
-            .addAddress(TUN_ADDRESS, 32)
+            .addAddress(TUN_ADDRESS, 24)
             .addRoute("0.0.0.0", 0)
             // Block the IPv6 leak: without a v6 route, v6 DNS/QUIC bypasses the
             // tunnel entirely and apps learn ISP-filtered addresses. The ULA
@@ -176,9 +179,27 @@ class HamsafarVpnService : VpnService() {
 
         val source = RoutingSnapshotSource(container.routes, container.proxies, container.globalExclusions, container.settings)
         scope.launch {
+            var previous: RoutingSnapshot? = null
             source.observe().collect { snap ->
                 currentSnapshot = snap
                 engine?.updateSnapshot(snap)
+                val prev = previous
+                previous = snap
+                // The v0.7.4 log could not tell which DNS mode was live:
+                // settings changed after startup were never logged. Log them.
+                if (prev == null || prev.settings.dnsMode != snap.settings.dnsMode ||
+                    prev.settings.lanBypass != snap.settings.lanBypass ||
+                    prev.settings.blockQuic != snap.settings.blockQuic ||
+                    prev.settings.suspectSinkholeCidrs != snap.settings.suspectSinkholeCidrs ||
+                    prev.settings.poisonedDnsFallback != snap.settings.poisonedDnsFallback
+                ) {
+                    tunnelLog(
+                        "settings: dnsMode=${snap.settings.dnsMode} lanBypass=${snap.settings.lanBypass}" +
+                            " blockQuic=${snap.settings.blockQuic}" +
+                            " poisonFallback=${snap.settings.poisonedDnsFallback}" +
+                            " sinkhole=${snap.settings.suspectSinkholeCidrs}"
+                    )
+                }
             }
         }
 
@@ -227,7 +248,12 @@ class HamsafarVpnService : VpnService() {
         engine = eng
         eng.start()
         val dnsMode = currentSnapshot.settings.dnsMode
-        tunnelLog("tunnel up: $TUN_ADDRESS, fake dns $FAKE_DNS_ADDRESS, dns mode=$dnsMode, socks 127.0.0.1:$localPort")
+        tunnelLog(
+            "tunnel up: $TUN_ADDRESS, fake dns $FAKE_DNS_ADDRESS, dns mode=$dnsMode," +
+                " blockQuic=${currentSnapshot.settings.blockQuic}," +
+                " sinkhole=${currentSnapshot.settings.suspectSinkholeCidrs}," +
+                " socks 127.0.0.1:$localPort"
+        )
 
         // Local SOCKS5: other apps point at 127.0.0.1:<settings port> and
         // get the same route table without the TUN path. Best effort — a

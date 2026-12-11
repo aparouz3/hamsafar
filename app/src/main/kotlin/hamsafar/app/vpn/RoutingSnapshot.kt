@@ -26,13 +26,26 @@ class RoutingSnapshot(
     val globalExclusions: List<RouteEntry>,
     val settings: AppSettings
 ) {
+    /** Parsed suspect sinkhole ranges from settings (default 10.10.34.0/24). */
+    private val sinkhole = settings.suspectSinkholes()
+
     private val router = TunnelRouter(
         routes,
         globalExclusions + if (settings.lanBypass) LanBypass.entries() else emptyList(),
-        settings.defaultAction()
+        settings.defaultAction(),
+        isSinkhole = sinkhole::isSuspect
     )
 
     fun router(): TunnelRouter = router
+
+    /** True when [ip] is inside a configured DNS-poisoning sinkhole range. */
+    fun isSinkhole(ip: String): Boolean = sinkhole.isSuspect(ip)
+
+    /**
+     * First enabled proxy in the list; the poisoned-DNS fallback target when
+     * the route says DIRECT but the destination is a dead sinkhole.
+     */
+    fun firstEnabledProxy(): ProxyProfile? = proxies.values.firstOrNull { it.enabled }
 
     fun proxy(id: String): ProxyProfile? = proxies[id]?.takeIf { it.enabled }
 

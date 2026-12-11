@@ -10,8 +10,16 @@ class CompiledRouteEntry(val entry: RouteEntry) {
     private val ports: PortSet? =
         if (entry.ports.isEmpty()) null else PortSet.parse(entry.ports)
 
-    fun matches(flow: FlowInfo): Boolean {
+    /**
+     * [ignoreIpRules] is set for flows whose destination is a suspected DNS
+     * sinkhole: such addresses must never be matched by IP-based conditions
+     * (LAN bypass, per-IP include/exclude) — those rules exist for real LAN
+     * peers, and the sinkhole IP lives inside 10.0.0.0/8 by accident.
+     * App-only and domain-only conditions still apply.
+     */
+    fun matches(flow: FlowInfo, ignoreIpRules: Boolean = false): Boolean {
         if (!entry.enabled) return false
+        if (ignoreIpRules && entry.targets.isNotEmpty()) return false
         if (entry.protocols.isNotEmpty() && flow.protocol !in entry.protocols) return false
         if (entry.apps.isNotEmpty() &&
             (flow.packageName == null || flow.packageName !in entry.apps)
@@ -37,7 +45,9 @@ data class RouteExplanation(
     val decision: RouteDecision,
     val routeId: String? = null,
     val matchedEntryId: String? = null,
-    val globalExclusion: Boolean = false
+    val globalExclusion: Boolean = false,
+    /** Destination was a suspected sinkhole; only app/domain rules applied. */
+    val poisonedDestination: Boolean = false
 )
 
 enum class OverviewScope { GLOBAL, INCLUDE, EXCLUDE, FULL, DEFAULT }
@@ -64,7 +74,8 @@ data class OverviewRow(
 class TunnelRouter(
     routes: List<TunnelRoute>,
     globalExclusions: List<RouteEntry> = emptyList(),
-    private val defaultAction: RouteDecision = RouteDecision.Direct
+    private val defaultAction: RouteDecision = RouteDecision.Direct,
+    private val isSinkhole: (String) -> Boolean = { false }
 ) {
 
     private class CompiledRoute(
@@ -87,25 +98,40 @@ class TunnelRouter(
     fun route(flow: FlowInfo): RouteDecision = explain(flow).decision
 
     fun explain(flow: FlowInfo): RouteExplanation {
-        globals.firstOrNull { it.matches(flow) }?.let { hit ->
+        // Sinkhole destinations bypass every IP-based condition; only app and
+        // domain rules may decide them, and they are dialed by name.
+        val poisoned = isSinkhole(flow.dstIp)
+        fun hit(e: CompiledRouteEntry) = e.matches(flow, poisoned)
+
+        globals.firstOrNull { hit(it) }?.let { g ->
             return RouteExplanation(
                 decision = RouteDecision.Direct,
-                matchedEntryId = hit.entry.id,
-                globalExclusion = true
+                matchedEntryId = g.entry.id,
+                globalExclusion = true,
+                poisonedDestination = poisoned
             )
         }
         for (c in specificRoutes) {
-            val include = c.includes.firstOrNull { it.matches(flow) } ?: continue
-            if (c.excludes.any { it.matches(flow) }) continue
-            return RouteExplanation(decisionFor(c.route), c.route.id, include.entry.id)
+            val include = c.includes.firstOrNull { hit(it) } ?: continue
+            if (c.excludes.any { hit(it) }) continue
+            return RouteExplanation(
+                decision = decisionFor(c.route),
+                routeId = c.route.id,
+                matchedEntryId = include.entry.id,
+                poisonedDestination = poisoned
+            )
         }
         for (c in fullIncludeRoutes) {
             // Everything is included unless another route claimed it (pass
             // above found nothing) or this route's own excludes carve it out.
-            if (c.excludes.any { it.matches(flow) }) continue
-            return RouteExplanation(decisionFor(c.route), c.route.id, null)
+            if (c.excludes.any { hit(it) }) continue
+            return RouteExplanation(
+                decision = decisionFor(c.route),
+                routeId = c.route.id,
+                poisonedDestination = poisoned
+            )
         }
-        return RouteExplanation(defaultAction)
+        return RouteExplanation(defaultAction, poisonedDestination = poisoned)
     }
 
     private fun decisionFor(route: TunnelRoute): RouteDecision = when (route.kind) {

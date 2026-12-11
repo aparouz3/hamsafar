@@ -40,6 +40,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AUTO_PING] = next.autoPingOnList
             prefs[Keys.SORT_LATENCY] = next.sortByLatency
             prefs[Keys.LOCAL_PROXY_PORT] = next.effectiveLocalProxyPort()
+            prefs[Keys.BLOCK_QUIC] = next.blockQuic
+            prefs[Keys.SINKHOLE_CIDRS] = next.suspectSinkholeCidrs
+            prefs[Keys.POISONED_FALLBACK] = next.poisonedDnsFallback
         }
     }
 
@@ -55,7 +58,10 @@ class SettingsRepository(private val context: Context) {
         lanBypass = get(Keys.LAN_BYPASS) ?: true,
         autoPingOnList = get(Keys.AUTO_PING) ?: false,
         sortByLatency = get(Keys.SORT_LATENCY) ?: false,
-        localProxyPort = get(Keys.LOCAL_PROXY_PORT) ?: AppSettings.DEFAULT_LOCAL_PROXY_PORT
+        localProxyPort = get(Keys.LOCAL_PROXY_PORT) ?: AppSettings.DEFAULT_LOCAL_PROXY_PORT,
+        blockQuic = get(Keys.BLOCK_QUIC) ?: true,
+        suspectSinkholeCidrs = get(Keys.SINKHOLE_CIDRS) ?: "10.10.34.0/24",
+        poisonedDnsFallback = get(Keys.POISONED_FALLBACK) ?: true
     )
 
     private object Keys {
@@ -67,5 +73,8 @@ class SettingsRepository(private val context: Context) {
         val AUTO_PING = booleanPreferencesKey("auto_ping")
         val SORT_LATENCY = booleanPreferencesKey("sort_latency")
         val LOCAL_PROXY_PORT = intPreferencesKey("local_proxy_port")
+        val BLOCK_QUIC = booleanPreferencesKey("block_quic")
+        val SINKHOLE_CIDRS = stringPreferencesKey("sinkhole_cidrs")
+        val POISONED_FALLBACK = booleanPreferencesKey("poisoned_dns_fallback")
     }
 }

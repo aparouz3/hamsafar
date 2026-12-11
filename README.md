@@ -78,6 +78,20 @@ provider apps move into the global app exclusions. **Export a backup before upgr
 
 ## Known limitations
 
+- **Poisoned DNS on filtered networks.** Blocked domains are answered with the ISP sinkhole
+  (e.g. `10.10.34.36`). Hamsafar detects the sinkhole ranges (configurable) and sends those
+  flows through the proxy by domain; the generic rule "public domain + private answer =
+  poisoned" covers other sinkholes. Direct-only domains on such networks still fail — that is
+  the network, not the app.
+- **Private DNS (DoT)**: the tunnel refuses it with an RST at once so plain DNS is used;
+  Android may show DNS as unavailable while DoT is enforced by a work profile.
+- **QUIC (UDP 443)** is blocked by default (setting); apps fall back to TCP. Real UDP relay
+  through proxies is not implemented.
+- **<｜place▁holder▁no▁682｜>s** pointing at 10.x still work; the tunnel's own addresses are 172.19.0.x so they can
+  never be confused with the ISP sinkhole or a LAN peer.
+
+## Known limitations
+
 - Per-app rules need Android 10+ (`getConnectionOwnerUid`); on older versions the UID is unknown
   and app rules do not match.
 - Work-profile, Samsung Secure Folder and Dual Messenger apps run under other user IDs; they are

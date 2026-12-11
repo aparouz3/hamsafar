@@ -65,8 +65,26 @@ class TunnelEngine(
         private const val DNS_TTL_SEC = 3600
         private const val UDP_IDLE_MS = 120_000L
         private const val HOUSEKEEPING_MS = 1_000L
-        private const val DIAL_TIMEOUT_MS = 15_000
+        /** Direct/proxy dial timeout. v0.7.4 used 15 s per attempt, which read
+         *  as a hang on dead sinkhole IPs; 7 s fails fast, still enough on 2G. */
+        private const val DIAL_TIMEOUT_MS = 7_000
+        private const val STATS_MS = 30_000L
     }
+
+    /** Counters printed every 30 s so the next device log is decisive. */
+    private class Stats {
+        @Volatile var dnsQueries = 0L
+        @Volatile var fakeAnswers = 0L
+        @Volatile var realAnswers = 0L
+        @Volatile var sniRecoveries = 0L
+        @Volatile var sinkholeFallbacks = 0L
+        @Volatile var directDialFailures = 0L
+        @Volatile var quicBlocks = 0L
+        @Volatile var poisonedAnswers = 0L
+    }
+
+    private val stats = Stats()
+    private var lastStatsAt = System.currentTimeMillis()
 
     private val running = AtomicBoolean(false)
     private var v6DropCount = 0
@@ -165,7 +183,7 @@ class TunnelEngine(
      * apps retry against the fake-DNS answers instead of hanging. Traffic to
      * this range is never legitimate.
      */
-    private fun isSinkholeAddress(ip: String): Boolean = ip.startsWith("10.10.34.")
+    private fun isSinkholeAddress(ip: String): Boolean = snapshot.isSinkhole(ip)
 
     /** Connects to [profile] and completes the SOCKS5/HTTP handshake. */
     private fun openViaProxy(
@@ -203,6 +221,11 @@ class TunnelEngine(
             if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
             val addr = resolver.resolveAddress(host)
                 ?: throw ProxyDialException("cannot resolve $host")
+            if (snapshot.isSinkhole(addr.hostAddress ?: "")) {
+                // The name resolved to the ISP sinkhole: dialing it can only
+                // time out. Fail with the real reason instead.
+                throw ProxyDialException("poisoned answer for $host (${addr.hostAddress})")
+            }
             s.connect(InetSocketAddress(addr, port), DIAL_TIMEOUT_MS)
             s.soTimeout = 0
             return s
@@ -322,6 +345,16 @@ class TunnelEngine(
             return
         }
 
+        if (dg.dstPort == 443 && snapshot.settings.blockQuic) {
+            // QUIC cannot be carried until real UDP-over-proxy exists; blocking
+            // makes Chrome/YouTube fall back to TCP within a second or two.
+            stats.quicBlocks++
+            if (stats.quicBlocks <= 5 || stats.quicBlocks % 100 == 0L) {
+                log("quic block ${p.dstIp}:443 uid? (total=${stats.quicBlocks})")
+            }
+            return
+        }
+
         val key = FlowKey(p.srcIp, dg.srcPort, p.dstIp, dg.dstPort, IpPacket.PROTO_UDP)
         val existing = udpFlows[key]
         if (existing != null) {
@@ -391,6 +424,8 @@ class TunnelEngine(
         /** Bytes the client sent before the upstream dial finished. */
         private var pending: java.io.ByteArrayOutputStream? = null
         private var pendingDialStarted = false
+        /** Buffered DNS-over-TCP stream when the flow targets the fake resolver. */
+        private var dnsTcp: java.io.ByteArrayOutputStream? = null
 
         fun start() {
             bumpFlows(1)
@@ -416,14 +451,34 @@ class TunnelEngine(
             }
             val flow = flowInfo(key, FlowInfo.Protocol.TCP)
             val explained = snapshot.explain(flow)
+            val source = if (flow.domain != null) "fake-map" else "none"
+            val matched = explained.matchedEntryId
+                ?: if (explained.globalExclusion) "global-exclusion" else "default"
             log(
                 "decide ${flow.dstIp}:${flow.dstPort}" +
-                    (flow.domain?.let { " ($it)" } ?: "") +
+                    " domain=${flow.domain ?: "-"} src=$source" +
+                    (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?") +
                     " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
                     (if (explained.globalExclusion) " global-exclusion" else "") +
-                    (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?")
+                    " matched=$matched" +
+                    (if (explained.poisonedDestination) " poisoned-dest" else "")
             )
+            if (key.dstIp == fakeDnsAddress) {
+                if (key.dstPort == 53) {
+                    // Plain DNS over TCP (RFC 1035 4.2.2): answer locally.
+                    log("dns-tcp open ${flow.dstIp}:53 uid=${flow.uid} client:${key.srcPort}")
+                    startDnsTcp()
+                } else {
+                    // Private DNS (DoT 853) and anything else pointed at the
+                    // fake resolver: RST at once so Android falls back to
+                    // plain DNS instead of waiting on a silent drop.
+                    log("dns-fastfail ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (RST)")
+                    sendRstToClient()
+                    finishQuietly()
+                }
+                return
+            }
             if (isSinkholeAddress(key.dstIp)) {
                 if (key.dstPort == 443 || key.dstPort == 8443) {
                     // DNS for this host was poisoned (ISP intercept). Do not RST:
@@ -435,12 +490,6 @@ class TunnelEngine(
                     sendRstToClient()
                     finishQuietly()
                 }
-                return
-            }
-            if (key.dstIp == fakeDnsAddress && key.dstPort != 53) {
-                log("drop non-dns traffic to fake dns ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
-                sendRstToClient()
-                finishQuietly()
                 return
             }
             when (val decision = explained.decision) {
@@ -510,12 +559,29 @@ class TunnelEngine(
                 // so names go through the protected resolver, never getByName.
                 val directAddr = resolver.resolveAddress(target)
                     ?: throw ProxyDialException("cannot resolve $target")
+                val resolved = directAddr.hostAddress ?: ""
+                if (snapshot.isSinkhole(resolved)) {
+                    // Poisoned answer for `target`: dialing it only burns the
+                    // timeout. Apply the poisoned-DNS fallback instead.
+                    val fb = if (snapshot.settings.poisonedDnsFallback) {
+                        snapshot.firstEnabledProxy()
+                    } else null
+                    if (fb != null) {
+                        closeQuietly(s)
+                        stats.sinkholeFallbacks++
+                        log("poison-fallback $target -> ${fb.name} (resolved $resolved)")
+                        dialProxy(listOf(fb), flow, target)
+                        return
+                    }
+                    throw ProxyDialException("poisoned answer for $target ($resolved), no proxy")
+                }
                 s.connect(InetSocketAddress(directAddr, key.dstPort), DIAL_TIMEOUT_MS)
                 s.soTimeout = 0
                 attachSocket(s, "direct ${flow.dstIp}:${flow.dstPort}")
             } catch (e: Exception) {
                 closeQuietly(s)
-                log("direct dial failed ${flow.dstIp}:${flow.dstPort}: ${e.message}")
+                stats.directDialFailures++
+                log("direct dial failed ${flow.dstIp}:${flow.dstPort} target=$target: ${e.message}")
                 sendRstToClient()
                 finishQuietly()
             }
@@ -537,6 +603,54 @@ class TunnelEngine(
                     sink = this,
                     emit = { packet -> writeTun(packet) }
                 )
+            }
+        }
+
+        /** DNS over TCP to the fake resolver: no upstream socket at all. */
+        private fun startDnsTcp() {
+            synchronized(lock) {
+                if (dead.get()) return
+                dnsTcp = java.io.ByteArrayOutputStream(1024)
+                relay = TcpRelay(
+                    flow = key,
+                    clientIsn = synSeq,
+                    mtu = MTU,
+                    sink = this,
+                    emit = { packet -> writeTun(packet) }
+                )
+            }
+        }
+
+        /** Length-prefixed DNS-over-TCP framing, answered in-process. */
+        private fun pumpDnsTcp() {
+            val b = dnsTcp ?: return
+            val data = b.toByteArray()
+            if (data.size < 2) return
+            val msgLen = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
+            if (msgLen <= 0 || msgLen > 4096) {
+                log("dns-tcp bad frame len=$msgLen client:${key.srcPort}")
+                sendRstToClient()
+                finishQuietly()
+                return
+            }
+            if (data.size < 2 + msgLen) return
+            val msg = data.copyOfRange(2, 2 + msgLen)
+            val answer = buildFakeDnsAnswer(msg, 0, msg.size, "tcp")
+            if (answer == null) {
+                // Malformed query or ROUTED mode: no answer can be built.
+                dnsTcp = null
+                sendRstToClient()
+                finishQuietly()
+                return
+            }
+            val framed = ByteArray(2 + answer.size)
+            framed[0] = ((answer.size shr 8) and 0xFF).toByte()
+            framed[1] = (answer.size and 0xFF).toByte()
+            answer.copyInto(framed, 2)
+            dnsTcp = null
+            relay?.let { r ->
+                r.onUpstreamData(framed, 0, framed.size)
+                r.onUpstreamClosed()
             }
         }
 
@@ -573,9 +687,17 @@ class TunnelEngine(
             if (dead.get()) return
             val flow = flowInfo(key, FlowInfo.Protocol.TCP).copy(domain = host)
             val explained = snapshot.explain(flow)
+            stats.sniRecoveries++
+            val matched = explained.matchedEntryId
+                ?: if (explained.globalExclusion) "global-exclusion" else "default"
             log(
-                "decide host $host ${flow.dstIp}:${flow.dstPort} -> ${explained.decision}" +
-                    (explained.routeId?.let { " route=$it" } ?: "")
+                "decide host $host ${flow.dstIp}:${flow.dstPort}" +
+                    " src=sni uid=${flow.packageName ?: flow.uid}" +
+                    " -> ${explained.decision}" +
+                    (explained.routeId?.let { " route=$it" } ?: "") +
+                    (if (explained.globalExclusion) " global-exclusion" else "") +
+                    " matched=$matched" +
+                    (if (explained.poisonedDestination) " poisoned-dest" else "")
             )
             when (val d = explained.decision) {
                 RouteDecision.Block -> {
@@ -589,7 +711,27 @@ class TunnelEngine(
                     if (chain.isEmpty()) dialDirect(flow, host) else dialProxy(chain, flow, host)
                 }
 
-                RouteDecision.Direct -> dialDirect(flow, host)
+                RouteDecision.Direct -> {
+                    if (snapshot.isSinkhole(key.dstIp)) {
+                        // The real name is known but the route says DIRECT. The
+                        // TUN destination is a dead sinkhole, so a direct dial
+                        // can never work; prefer the poisoned-DNS fallback.
+                        val fb = if (snapshot.settings.poisonedDnsFallback) {
+                            snapshot.firstEnabledProxy()
+                        } else null
+                        if (fb != null) {
+                            stats.sinkholeFallbacks++
+                            log("poison-fallback $host -> ${fb.name} (direct to sinkhole refused)")
+                            dialProxy(listOf(fb), flow, host)
+                        } else {
+                            log("poison-direct refused $host: no proxy for fallback")
+                            sendRstToClient()
+                            finishQuietly()
+                        }
+                    } else {
+                        dialDirect(flow, host)
+                    }
+                }
             }
         }
 
@@ -653,6 +795,18 @@ class TunnelEngine(
         override fun write(data: ByteArray, off: Int, len: Int) {
             val s = socket
             if (s == null) {
+                val dt = dnsTcp
+                if (dt != null) {
+                    if (dt.size() > 8192) {
+                        log("dns-tcp buffer overflow client:${key.srcPort}")
+                        sendRstToClient()
+                        finishQuietly()
+                        return
+                    }
+                    dt.write(data, off, len)
+                    pumpDnsTcp()
+                    return
+                }
                 // No upstream yet: this is the sinkhole/SNI path, so keep the
                 // client's bytes until the ClientHello names the real host.
                 val p = pending
@@ -837,23 +991,10 @@ class TunnelEngine(
      * query to the configured upstream resolvers over protected sockets.
      */
     private fun answerDns(p: IpPacket.Parsed, dg: IpPacket.Udp, payload: ByteArray, raw: ByteArray) {
-        val q = DnsCodec.parseQuery(raw, dg.payloadOffset, dg.payloadLength)
-        if (q == null) {
-            val head = raw.copyOfRange(dg.payloadOffset, minOf(raw.size, dg.payloadOffset + 24))
-                .joinToString("") { "%02x".format(it) }
-            log("dns-drop malformed len=${dg.payloadLength} head=$head")
-            return
-        }
+        stats.dnsQueries++
         when (snapshot.settings.dnsMode) {
             DnsMode.FAKE_IP -> {
-                val addr = if (q.type == DnsCodec.TYPE_A) fakeDns.resolve(q.name) else null
-                log("dns ${q.name} type=${q.type} -> ${addr ?: "-"}")
-                // DnsCodec works on the raw datagram starting at offset 0;
-                // `payload` already starts there, but `q.endOffset` is an
-                // absolute offset into the IP buffer. Rebase it.
-                val localQ = q.copy(endOffset = q.endOffset - dg.payloadOffset)
-                val resp = DnsCodec.buildResponse(payload, payload.size, localQ, addr, DNS_TTL_SEC)
-                log("dns-ans ${q.name} t=${q.type} ip=${addr ?: "-"} size=${resp.size}")
+                val resp = buildFakeDnsAnswer(payload, 0, payload.size, "udp") ?: return
                 writeTun(
                     IpPacket.buildUdp(
                         srcIp = p.dstIp, dstIp = p.srcIp,
@@ -863,11 +1004,53 @@ class TunnelEngine(
                 )
             }
 
-            DnsMode.ROUTED -> forwardDns(payload, p.dstIp, p.srcIp, dg.srcPort)
+            DnsMode.ROUTED -> {
+                val q = DnsCodec.parseQuery(payload, 0, payload.size)
+                forwardDns(payload, p.dstIp, p.srcIp, dg.srcPort, q?.name, q?.type)
+            }
         }
     }
 
-    private fun forwardDns(query: ByteArray, replyAddr: String, clientIp: String, clientPort: Int) {
+    /**
+     * Builds the fake-DNS answer for one query message in [payload]
+     * ([offset], [length]). Every A query gets a fake IP from 198.18.0.0/15
+     * (the domain is remembered there and the route is decided by name);
+     * AAAA gets an empty NOERROR so apps go IPv4 at once. Returns null when
+     * the message cannot be parsed — every outcome is logged as `dns-ans`
+     * or `dns-fail` so the device log is decisive.
+     */
+    private fun buildFakeDnsAnswer(payload: ByteArray, offset: Int, length: Int, channel: String): ByteArray? {
+        val q = DnsCodec.parseQuery(payload, offset, length)
+        if (q == null) {
+            val head = payload.copyOfRange(offset, minOf(payload.size, offset + 24))
+                .joinToString("") { "%02x".format(it) }
+            log("dns-fail malformed ch=$channel len=$length head=$head")
+            return null
+        }
+        // DnsCodec works on a buffer starting at 0; rebase both the message
+        // and `q.endOffset`, which points into the original buffer.
+        val msg = payload.copyOfRange(offset, offset + length)
+        val localQ = q.copy(endOffset = q.endOffset - offset)
+        val addr = if (q.type == DnsCodec.TYPE_A) fakeDns.resolve(q.name) else null
+        val resp = DnsCodec.buildResponse(msg, msg.size, localQ, addr, DNS_TTL_SEC)
+        val tag = when {
+            addr != null -> "fake"
+            q.type == DnsCodec.TYPE_A -> "nxdomain"
+            else -> "empty"
+        }
+        if (addr != null) stats.fakeAnswers++
+        log("dns-ans ${q.name} t=${q.type} -> ${addr ?: "-"} [$tag] ch=$channel")
+        return resp
+    }
+
+    private fun forwardDns(
+        query: ByteArray,
+        replyAddr: String,
+        clientIp: String,
+        clientPort: Int,
+        name: String? = null,
+        type: Int? = null
+    ) {
         try {
             dialers.execute {
                 for (server in upstreamDns) {
@@ -881,6 +1064,17 @@ class TunnelEngine(
                         val buf = ByteArray(65535)
                         val resp = DatagramPacket(buf, buf.size)
                         s.receive(resp)
+                        val firstIp = runCatching {
+                            DnsCodec.parseIps(buf, resp.length).firstOrNull()
+                        }.getOrNull()
+                        val tag = when {
+                            firstIp == null -> "no-answer"
+                            hamsafar.domain.Sinkhole.isPoisonedAnswer(name, firstIp) -> "poisoned"
+                            else -> "real"
+                        }
+                        stats.realAnswers++
+                        if (tag == "poisoned") stats.poisonedAnswers++
+                        log("dns-ans ${name ?: "?"} t=${type ?: "?"} -> ${firstIp ?: "-"} [$tag] via=$server")
                         writeTun(
                             IpPacket.buildUdp(
                                 srcIp = replyAddr, dstIp = clientIp,
@@ -915,6 +1109,16 @@ class TunnelEngine(
                 }
                 fakeDns.evictExpired(now)
                 VpnStatus.setFlows(flowCountRef.get())
+                if (now - lastStatsAt >= STATS_MS) {
+                    lastStatsAt = now
+                    log(
+                        "stats dns=${stats.dnsQueries} fake=${stats.fakeAnswers}" +
+                            " real=${stats.realAnswers} poisoned=${stats.poisonedAnswers}" +
+                            " sni=${stats.sniRecoveries} poison-fb=${stats.sinkholeFallbacks}" +
+                            " direct-fail=${stats.directDialFailures} quic-block=${stats.quicBlocks}" +
+                            " flows=${flowCountRef.get()} dnsMode=${snapshot.settings.dnsMode}"
+                    )
+                }
             }
         } catch (_: InterruptedException) {
         }

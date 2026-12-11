@@ -42,7 +42,25 @@ data class AppSettings(
      * routes pointing at 127.0.0.1) can use it; changing it needs a
      * tunnel restart.
      */
-    val localProxyPort: Int = DEFAULT_LOCAL_PROXY_PORT
+    val localProxyPort: Int = DEFAULT_LOCAL_PROXY_PORT,
+    /**
+     * Block QUIC (UDP 443) so apps fall back to TCP quickly. Without it,
+     * Chrome/YouTube spend seconds on QUIC attempts that the tunnel cannot
+     * carry until real UDP-over-proxy exists.
+     */
+    val blockQuic: Boolean = true,
+    /**
+     * Comma-separated CIDRs treated as ISP DNS-poisoning sinkholes. Flows to
+     * these addresses are decided by app + domain only and never dialed
+     * directly. Default is the Iranian filtering pool seen in device logs.
+     */
+    val suspectSinkholeCidrs: String = "10.10.34.0/24",
+    /**
+     * When a domain's DNS answer is a sinkhole and the route says DIRECT,
+     * send the flow through the first enabled proxy instead of dialing a
+     * dead address.
+     */
+    val poisonedDnsFallback: Boolean = true
 ) {
     /** Route decision applied to flows that match no route. */
     fun defaultAction(): RouteDecision =
@@ -51,6 +69,14 @@ data class AppSettings(
     /** Port clamped to the unprivileged range, for building the listener. */
     fun effectiveLocalProxyPort(): Int =
         localProxyPort.takeIf { it in 1024..65535 } ?: DEFAULT_LOCAL_PROXY_PORT
+
+    /** Parsed suspect sinkhole ranges, robust to user typos. */
+    fun suspectSinkholes(): hamsafar.domain.Sinkhole =
+        hamsafar.domain.Sinkhole(
+            suspectSinkholeCidrs.split(',', ' ', ';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        )
 
     companion object {
         const val DEFAULT_LOCAL_PROXY_PORT = 10800

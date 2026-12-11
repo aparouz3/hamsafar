@@ -70,7 +70,9 @@ import hamsafar.domain.DefaultRoute
 import hamsafar.domain.DnsMode
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 // ---------------------------------------------------------------- navigation
@@ -439,6 +441,11 @@ private fun SettingsScreen(
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
     var showLog by remember { mutableStateOf(false) }
+    var selfTest by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var sinkholeText by remember(settings.suspectSinkholeCidrs) {
+        mutableStateOf(settings.suspectSinkholeCidrs)
+    }
     var portText by remember(settings.localProxyPort) {
         mutableStateOf(settings.localProxyPort.toString())
     }
@@ -490,6 +497,38 @@ private fun SettingsScreen(
                     scope.launch { container.settings.update { it.copy(lanBypass = v) } }
                 }
             )
+            SwitchRow(
+                label = "Block QUIC (UDP 443)",
+                checked = settings.blockQuic,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(blockQuic = v) } }
+                }
+            )
+            SwitchRow(
+                label = "Poisoned DNS: fall back to first proxy",
+                checked = settings.poisonedDnsFallback,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(poisonedDnsFallback = v) } }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = sinkholeText,
+                    onValueChange = { sinkholeText = it },
+                    label = { Text("Suspect sinkhole CIDRs") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(12.dp))
+                Button(
+                    onClick = {
+                        val v = sinkholeText.trim().ifEmpty { "10.10.34.0/24" }
+                        scope.launch { container.settings.update { it.copy(suspectSinkholeCidrs = v) } }
+                    },
+                    enabled = sinkholeText.trim() != settings.suspectSinkholeCidrs
+                ) { Text(stringResource(R.string.action_save)) }
+            }
             SwitchRow(
                 label = stringResource(R.string.settings_auto_ping),
                 checked = settings.autoPingOnList,
@@ -597,7 +636,39 @@ private fun SettingsScreen(
                     }
                 ) { Text("Clear") }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    if (testing) return@OutlinedButton
+                    testing = true
+                    selfTest = null
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { runDnsSelfTest() }
+                        selfTest = result
+                        testing = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (testing) "DNS self-test running…" else "DNS self-test") }
             Spacer(Modifier.height(24.dp))
+        }
+        selfTest?.let { result ->
+            AlertDialog(
+                onDismissRequest = { selfTest = null },
+                title = { Text("DNS self-test") },
+                text = {
+                    Text(
+                        result,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { selfTest = null }) { Text("Close") }
+                }
+            )
         }
         if (showLog) {
             TunnelLogDialog(
@@ -616,6 +687,44 @@ private fun SettingsScreen(
             )
         }
     }
+}
+
+/**
+ * Resolves the names that failed in v0.7.4 through the *system* resolver
+ * (this app bypasses its own tunnel) and labels each answer, then makes one
+ * HTTPS request so poisoning vs. routing is visible in one screen.
+ */
+private fun runDnsSelfTest(): String {
+    val sink = hamsafar.domain.Sinkhole()
+    val sb = StringBuilder()
+    for (name in listOf("youtube.com", "x.com", "whatsapp.com", "google.com", "telegram.org")) {
+        val ips = runCatching {
+            java.net.InetAddress.getAllByName(name).map { it.hostAddress ?: "" }
+        }.getOrDefault(emptyList())
+        val rendered = ips.joinToString(", ") { ip ->
+            val label = when {
+                hamsafar.domain.net.HostResolver.isFakeIp(ip) -> "fake-IP"
+                sink.isSuspect(ip) -> "suspect sinkhole"
+                hamsafar.domain.Sinkhole.isPrivateOrBogon(ip) -> "private"
+                else -> "real"
+            }
+            "$ip [$label]"
+        }
+        sb.append(name).append(" -> ")
+            .append(if (rendered.isEmpty()) "no answer" else rendered)
+            .append('\n')
+    }
+    val https = runCatching {
+        val c = java.net.URL("https://www.gstatic.com/generate_204")
+            .openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = 8000
+        val code = c.responseCode
+        c.disconnect()
+        "https://www.gstatic.com/generate_204 -> HTTP $code"
+    }.getOrElse { "https self-test failed: ${it.javaClass.simpleName}: ${it.message}" }
+    sb.append(https)
+    return sb.toString()
 }
 
 @Composable

@@ -203,3 +203,62 @@ of 3, setup and response times kept apart). Max 3 concurrent, 5 s timeout, cance
 the screen. Sockets are `protect()`-ed so a ping never loops through our own tunnel and works
 with the VPN on or off. For `127.0.0.1` proxies reachability is always ~0 ms and only proves
 the local port is open — the UI says so.
+
+
+## 8. DNS design and sinkhole handling (v0.7.5)
+
+### Address plan
+
+- TUN address `172.19.0.1/24`, fake DNS server `172.19.0.2` — deliberately **outside
+  10.0.0.0/8**. v0.7.4 used `10.10.0.1`/`10.10.0.2`, and the Iranian ISP sinkhole
+  (`10.10.34.36`) shares that range, which made one bug look like two.
+- Fake pool stays `198.18.0.0/15` (benchmark space): no overlap with the ISP's 10.x
+  sinkhole, no overlap with real LANs, and `HostResolver` refuses fake-pool addresses
+  as resolvers.
+
+### Fake-IP mode (default)
+
+Every A query to the fake resolver gets a fake IP (domain ↔ IP remembered in `FakeDns`),
+so the domain is known when the app connects and the route is decided with **uid + domain**.
+AAAA gets an empty NOERROR (the data plane is IPv4-only) so apps fall back to IPv4 at once.
+DNS over TCP/53 to the fake resolver is answered in-process (length-prefixed framing).
+Plain TCP to the fake resolver on any other port (Private DNS/DoT 853) is answered with an
+immediate RST so Android falls back to plain DNS without waiting.
+
+### Sinkhole / poisoned-DNS handling
+
+- `Sinkhole` (domain module) holds the suspect ranges — default `10.10.34.0/24`, editable in
+  Settings — plus the generic rule: *a public domain answered with an RFC1918/CGNAT/loopback
+  address is poisoned*.
+- Flows whose destination is a suspect sinkhole are decided by **app + domain only**:
+  IP-based conditions (LAN bypass, per-IP include/exclude) never match them.
+- If the SNI-recovered decision is DIRECT while the destination is a sinkhole, the flow is
+  not dialed; with "poisoned DNS fallback" ON it goes through the first enabled proxy with
+  the **domain** as target (SOCKS5 ATYP domain / HTTP CONNECT host:port).
+- Direct dials resolve names through `HostResolver`; a sinkhole answer there triggers the
+  same fallback instead of burning the connect timeout.
+
+### Decision precedence (final)
+
+1. Global exclusions **by app** (and generated LAN bypass for non-sinkhole destinations).
+2. Domain known (fake-IP map or SNI)? → domain-aware global exclusions, then routes by
+   uid + domain.
+3. No known domain → IP-based global exclusions / LAN bypass, then IP rules.
+4. Nothing matched → default action (DIRECT/BLOCK).
+
+### QUIC
+
+"Block QUIC (UDP 443)" (default ON) drops QUIC datagrams so Chrome/YouTube fall back to
+TCP quickly; real UDP-over-proxy does not exist yet.
+
+### Diagnostics
+
+- `dns-ans <name> t=<type> -> <answer> [fake|nxdomain|empty|real|poisoned]`
+- `dns-fail malformed ...`, `dns-tcp ...`, `dns-fastfail ...`
+- `decide <ip>:<port> domain=<name|-> src=<fake-map|sni|none> uid=<pkg> -> <decision>
+  route=<id> matched=<entry|global-exclusion|default> [poisoned-dest]`
+- `stats dns=… fake=… real=… poisoned=… sni=… poison-fb=… direct-fail=… quic-block=… flows=… dnsMode=…`
+  every 30 s
+- Settings → Diagnostics → **DNS self-test**: resolves the blocked names through the system
+  resolver and labels each answer (fake-IP / real / suspect sinkhole / private), then fetches
+  one HTTPS URL.

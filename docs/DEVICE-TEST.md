@@ -132,3 +132,28 @@ Setup: V2rayNG connected to a working config with the local SOCKS port listening
 - [ ] System language = English: same screens in English, LTR.
 - [ ] Validation errors (empty name/host, bad port, bad CIDR) appear in the system language after a
       language switch + app restart.
+
+
+## 11. v0.7.5 — blocked sites on a filtered network
+
+Preconditions: Private DNS = Automatic, system resolver = the ISP router, log cleared while
+connected, Settings → Diagnostics → DNS self-test available.
+
+- [ ] Tunnel up log shows `tunnel up: 172.19.0.1, fake dns 172.19.0.2` and
+      `sinkhole=10.10.34.0/24 blockQuic=true`.
+- [ ] **DNS self-test** lists youtube.com / x.com / whatsapp.com / google.com / telegram.org
+      with a label each; on this network the blocked names should show `suspect sinkhole` or
+      `fake-IP`, and the HTTPS line reports HTTP 204.
+- [ ] Log has `dns-ans <name> ... [fake]` for every name an app asks for (no silent gaps).
+- [ ] YouTube app opens, plays a video; log shows `decide ... domain=www.youtube.com
+      src=fake-map ... -> Proxy`, no `direct dial failed` to 10.10.34.x.
+- [ ] YouTube in Chrome plays.
+- [ ] x.com loads in Chrome and in the app.
+- [ ] WhatsApp messages send/receive; Facebook app loads the feed.
+- [ ] A direct-only site (e.g. a local news site) still opens without the proxy.
+- [ ] Telegram still works (regression).
+- [ ] Private DNS tab: no repeated `drop non-dns traffic to fake dns`; a `dns-fastfail` line
+      at most.
+- [ ] A LAN device (router admin page, NAS) is still reachable **outside** the tunnel
+      (LAN bypass works for real 10.x/192.168.x addresses).
+- [ ] After ~5 minutes, `stats ...` lines appear every 30 s with plausible counters.

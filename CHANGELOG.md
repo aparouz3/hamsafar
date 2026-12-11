@@ -3,6 +3,43 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.5] — 2026-12-11
+
+### Fixed — blocked domains (YouTube, x.com, WhatsApp, Facebook) could never load
+- **Sinkhole IP was treated as a LAN address.** The ISP answers every blocked domain with
+  `10.10.34.36`; the generated LAN bypass (10.0.0.0/8) matched that flow and sent it DIRECT
+  before any domain logic, and the direct dial then re-resolved the name to the same dead IP.
+  IP-based conditions (LAN bypass, per-IP rules) no longer apply to destinations inside the
+  suspect sinkhole ranges; those flows are decided by app + domain only. The ranges are
+  configurable (Settings, default `10.10.34.0/24`).
+- **SNI-recovered hosts stayed DIRECT.** When the decision is DIRECT but the destination is a
+  sinkhole, the flow is never dialed; with the new "Poisoned DNS: fall back to first proxy"
+  setting (default ON) it goes through the first enabled proxy using the domain as the target.
+- **Poisoned answers on direct dials** (a public name answered with a private address) trigger
+  the same fallback and log `poison-fallback` instead of hanging 15 s.
+
+### Changed
+- TUN address moved to `172.19.0.1/24`, fake DNS to `172.19.0.2` — out of 10.0.0.0/8, so the
+  LAN bypass can never touch tunnel internals or the sinkhole again.
+- Direct/proxy dial timeout 15 s → 7 s, with the target and reason in the log.
+- **Block QUIC (UDP 443)** setting, default ON: QUIC is dropped so Chrome/YouTube fall back to
+  TCP quickly (UDP-over-proxy is not implemented).
+
+### Added — DNS
+- Private DNS (DoT to the fake resolver, e.g. `:853`) is answered with an immediate RST so
+  Android falls back to plain DNS without delay; DNS over TCP/53 to the fake resolver is
+  answered in-process.
+- AAAA queries get an empty NOERROR (IPv4-only data plane).
+- Diagnostics: `dns-ans` for every query with a `[fake|real|poisoned|forwarded]` tag,
+  `dns-fail` for malformed queries, enriched `decide` lines (domain, source, matched rule,
+  poisoned flag), counters every 30 s, settings changes logged when they arrive, and a
+  **DNS self-test** button (Settings → Diagnostics).
+
+### Tests
+- New pure-JVM tests: sinkhole detection, poisoned-answer rules, and routing precedence
+  (sinkhole destination + known domain must not be Direct via LAN bypass; real LAN addresses
+  still bypassed).
+
 ## [0.6.0] — 2026-12-11
 
 ### Added — full-include routes ("everything else")
