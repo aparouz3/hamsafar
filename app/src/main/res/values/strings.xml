@@ -146,4 +146,22 @@
     <string name="proxies_empty">No proxies yet. Add one to route traffic through it.</string>
     <string name="proxy_delete_route_in_use">This proxy has rules. It will be removed with its include/exclude rules.</string>
     <string name="action_add">Add</string>
+    <string name="ping_now">Ping</string>
+    <string name="ping_all">Ping all</string>
+    <string name="ping_never">not tested</string>
+    <string name="ping_result">%1$d ms</string>
+    <string name="ping_reachability">Reachability</string>
+    <string name="ping_via_proxy">Via proxy</string>
+    <string name="ping_setup">Setup</string>
+    <string name="ping_response">Response</string>
+    <string name="ping_fail_timeout">timeout</string>
+    <string name="ping_fail_auth">auth failed</string>
+    <string name="ping_fail_refused">refused</string>
+    <string name="ping_fail_unreachable">unreachable</string>
+    <string name="ping_fail_proxy">proxy error</string>
+    <string name="ping_fail_http">HTTP error</string>
+    <string name="ping_localhost_hint">127.0.0.1: only proves the local port is open</string>
+    <string name="settings_auto_ping">Auto ping when opening the list</string>
+    <string name="settings_sort_latency">Sort by latency</string>
+    <string name="ping_last">tested %1$s</string>
 </resources>

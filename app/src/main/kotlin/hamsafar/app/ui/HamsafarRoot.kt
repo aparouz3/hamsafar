@@ -96,7 +96,8 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
         Screen.Routes -> RoutesScreen(
             onBack = { screen = Screen.Home },
             onEditRoute = { screen = Screen.RouteDetail(it) },
-            onAddProxy = { screen = Screen.ProxyEdit(null) }
+            onAddProxy = { screen = Screen.ProxyEdit(null) },
+            onOpenOverview = { screen = Screen.Overview }
         )
 
         is Screen.RouteDetail -> RouteDetailScreen(
@@ -434,6 +435,20 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 checked = settings.lanBypass,
                 onChange = { v ->
                     scope.launch { container.settings.update { it.copy(lanBypass = v) } }
+                }
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_auto_ping),
+                checked = settings.autoPingOnList,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(autoPingOnList = v) } }
+                }
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_sort_latency),
+                checked = settings.sortByLatency,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(sortByLatency = v) } }
                 }
             )
             Spacer(Modifier.height(20.dp))

@@ -1,7 +1,9 @@
 package hamsafar.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,13 +16,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -44,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,41 +55,82 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import hamsafar.app.HamsafarApp
 import hamsafar.app.R
+import hamsafar.app.net.PingClient
+import hamsafar.domain.AppSettings
+import hamsafar.domain.DomainMatcher
+import hamsafar.domain.EntryValidator
 import hamsafar.domain.FlowInfo
+import hamsafar.domain.IpTarget
+import hamsafar.domain.LanBypass
 import hamsafar.domain.PackageName
+import hamsafar.domain.PingFailure
+import hamsafar.domain.PingResult
+import hamsafar.domain.PingThresholds
+import hamsafar.domain.PortSpec
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.RouteIds
 import hamsafar.domain.RouteKind
 import hamsafar.domain.RuleEntry
 import hamsafar.domain.TunnelRoute
-import hamsafar.domain.EntryValidator
-import hamsafar.domain.DomainMatcher
-import hamsafar.domain.IpTarget
-import hamsafar.domain.PortSpec
+import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
  * Priority list of routes: proxies plus the built-in DIRECT/BLOCK pseudo
  * routes. Long-press a row to drag it; the order is the evaluation order.
+ * Each proxy row carries a latency chip and its own ping action.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoutesScreen(
     onBack: () -> Unit,
     onEditRoute: (String) -> Unit,
-    onAddProxy: () -> Unit
+    onAddProxy: () -> Unit,
+    onOpenOverview: () -> Unit
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
     val routes by container.routes.observe().collectAsState(initial = emptyList())
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
+    val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
 
     var dragging by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
-    val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 88.dp.toPx() }
+    val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
+
+    var results by remember { mutableStateOf(mapOf<String, PingResult>()) }
+    var pinging by remember { mutableStateOf(setOf<String>()) }
+    val gate = remember { Semaphore(3) }
+
+    fun pingProfiles(list: List<ProxyProfile>) {
+        list.forEach { profile ->
+            if (profile.id in pinging) return@forEach
+            scope.launch {
+                pinging = pinging + profile.id
+                val result = gate.withPermit { PingClient.ping(profile) }
+                results = results + (profile.id to result)
+                pinging = pinging - profile.id
+            }
+        }
+    }
+
+    LaunchedEffect(settings.autoPingOnList, proxies.size) {
+        if (settings.autoPingOnList && proxies.isNotEmpty()) pingProfiles(proxies)
+    }
+
+    val display = if (settings.sortByLatency) {
+        routes.sortedBy { route ->
+            val via = results[route.id]?.viaProxyMs
+            if (route.kind == RouteKind.PROXY) via ?: (Long.MAX_VALUE - 1) else Long.MAX_VALUE
+        }
+    } else {
+        routes
+    }
 
     fun move(from: Int, to: Int) {
         if (from == to || from !in routes.indices || to !in routes.indices) return
@@ -97,9 +141,7 @@ fun RoutesScreen(
     }
 
     Scaffold(
-        topBar = {
-            HamsafarTopBar(stringResource(R.string.proxies_title), onBack)
-        },
+        topBar = { HamsafarTopBar(stringResource(R.string.proxies_title), onBack) },
         floatingActionButton = {
             FloatingActionButton(onClick = onAddProxy) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.route_add_proxy))
@@ -117,21 +159,43 @@ fun RoutesScreen(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 8.dp)
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { pingProfiles(proxies.filter { it.enabled }) },
+                    enabled = proxies.isNotEmpty()
+                ) { Text(stringResource(R.string.ping_all)) }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            container.settings.update { it.copy(sortByLatency = !it.sortByLatency) }
+                        }
+                    }
+                ) {
+                    Text(
+                        stringResource(R.string.settings_sort_latency) +
+                            if (settings.sortByLatency) " ✓" else ""
+                    )
+                }
+                TextButton(onClick = onOpenOverview) {
+                    Text(stringResource(R.string.overview_title))
+                }
+            }
             if (routes.isEmpty()) {
                 Text(stringResource(R.string.proxies_empty), modifier = Modifier.padding(top = 24.dp))
             } else {
                 LazyColumn {
-                    items(routes, key = { it.id }) { route ->
+                    items(display, key = { it.id }) { route ->
                         val index = routes.indexOfFirst { it.id == route.id }
                         val isDragging = dragging == index
+                        val profile = proxies.firstOrNull { it.id == route.id }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(88.dp)
+                                .height(96.dp)
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
                                 .clickable { onEditRoute(route.id) }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -157,12 +221,30 @@ fun RoutesScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(routeTitle(route, proxies), style = MaterialTheme.typography.titleMedium)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        routeTitle(route, proxies),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    if (route.kind == RouteKind.PROXY) {
+                                        Spacer(Modifier.width(8.dp))
+                                        PingChip(
+                                            result = results[route.id],
+                                            pinging = route.id in pinging,
+                                            hasProxy = profile != null
+                                        )
+                                    }
+                                }
                                 Text(
                                     stringResource(R.string.route_include) + ": " + route.includes.size +
                                         " · " + stringResource(R.string.route_exclude) + ": " + route.excludes.size,
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                            }
+                            if (profile != null) {
+                                TextButton(onClick = { pingProfiles(listOf(profile)) }) {
+                                    Text(stringResource(R.string.ping_now))
+                                }
                             }
                             Column {
                                 TextButton(onClick = { move(index, index - 1) }, enabled = index > 0) {
@@ -188,6 +270,58 @@ fun RoutesScreen(
     }
 }
 
+/** Colored latency chip: gray untested, green/yellow/red by via-proxy median. */
+@Composable
+private fun PingChip(result: PingResult?, pinging: Boolean, hasProxy: Boolean) {
+    val label: String
+    val color: Color
+    when {
+        pinging -> {
+            label = "…"
+            color = Color(0xFF9E9E9E)
+        }
+        !hasProxy -> {
+            label = "—"
+            color = Color(0xFF9E9E9E)
+        }
+        result == null -> {
+            label = stringResource(R.string.ping_never)
+            color = Color(0xFF9E9E9E)
+        }
+        !result.ok -> {
+            label = failureLabel(result.failure)
+            color = Color(0xFFD32F2F)
+        }
+        else -> {
+            val ms = result.viaProxyMs ?: 0L
+            label = stringResource(R.string.ping_result, ms)
+            color = when {
+                ms <= PingThresholds.GREEN_MS -> Color(0xFF2E7D32)
+                ms <= PingThresholds.YELLOW_MS -> Color(0xFFF9A825)
+                else -> Color(0xFFD32F2F)
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .background(color.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Text(label, color = color, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun failureLabel(failure: PingFailure?): String = when (failure) {
+    PingFailure.TIMEOUT -> stringResource(R.string.ping_fail_timeout)
+    PingFailure.AUTH_FAILED -> stringResource(R.string.ping_fail_auth)
+    PingFailure.REFUSED -> stringResource(R.string.ping_fail_refused)
+    PingFailure.UNREACHABLE -> stringResource(R.string.ping_fail_unreachable)
+    PingFailure.PROXY_ERROR -> stringResource(R.string.ping_fail_proxy)
+    PingFailure.HTTP_ERROR -> stringResource(R.string.ping_fail_http)
+    null -> stringResource(R.string.ping_fail_proxy)
+}
+
 @Composable
 internal fun routeTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String = when (route.kind) {
     RouteKind.DIRECT -> stringResource(R.string.route_builtin_direct)
@@ -202,8 +336,15 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
     val container = (context.applicationContext as HamsafarApp).container
     val routes by container.routes.observe().collectAsState(initial = emptyList())
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
+    val globals by container.globalExclusions.observe().collectAsState(initial = emptyList())
+    val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
     val route = routes.firstOrNull { it.id == routeId }
+    val shadowed = TunnelRouter(
+        routes = routes,
+        globalExclusions = globals + if (settings.lanBypass) LanBypass.entries() else emptyList(),
+        defaultAction = settings.defaultAction()
+    ).shadowedIncludeIds()
 
     var editing by remember { mutableStateOf<Pair<Boolean, RuleEntry?>?>(null) } // (isExclude, entry)
 
@@ -230,6 +371,12 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                         "${profile.type.name} ${profile.host}:${profile.port}",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    if (profile.host == "127.0.0.1" || profile.host == "localhost") {
+                        Text(
+                            stringResource(R.string.ping_localhost_hint),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = { profile?.let(onEditProxy) },
@@ -262,7 +409,8 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                         container.routes.upsert(route.copy(includes = route.includes.filter { it.id != entry.id }))
                     }
                 },
-                onAdd = { editing = false to null }
+                onAdd = { editing = false to null },
+                shadowed = shadowed
             )
 
             EntrySection(
@@ -318,7 +466,8 @@ private fun EntrySection(
     entries: List<RuleEntry>,
     onToggle: (RuleEntry, Boolean) -> Unit,
     onDelete: (RuleEntry) -> Unit,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    shadowed: Set<String> = emptySet()
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -340,6 +489,13 @@ private fun EntrySection(
                         Text(
                             stringResource(R.string.entry_disabled_short),
                             style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (entry.id in shadowed) {
+                        Text(
+                            stringResource(R.string.entry_shadowed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }

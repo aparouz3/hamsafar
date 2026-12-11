@@ -50,6 +50,20 @@ class HamsafarVpnService : VpnService() {
 
         fun stopIntent(context: Context): Intent =
             Intent(context, HamsafarVpnService::class.java).setAction(ACTION_STOP)
+
+        /**
+         * Live instance, so UI code (ping) can protect its sockets against
+         * the tunnel. Null while the VPN is off, which is fine: nothing to
+         * protect then.
+         */
+        @Volatile
+        var active: HamsafarVpnService? = null
+            private set
+    }
+
+    override fun onCreate() {
+        active = this
+        super.onCreate()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -88,6 +102,7 @@ class HamsafarVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (active === this) active = null
         shutdown()
         scope.cancel()
         super.onDestroy()

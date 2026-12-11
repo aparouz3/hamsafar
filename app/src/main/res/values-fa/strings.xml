@@ -146,4 +146,22 @@
     <string name="proxies_empty">هنوز پروکسی‌ای نیست. برای عبور ترافیک یکی اضافه کنید.</string>
     <string name="proxy_delete_route_in_use">این پروکسی قاعده دارد و همراه قواعد ارسال/استثنا حذف می‌شود.</string>
     <string name="action_add">افزودن</string>
+    <string name="ping_now">پینگ</string>
+    <string name="ping_all">پینگ همه</string>
+    <string name="ping_never">تست نشده</string>
+    <string name="ping_result">%1$d میلی‌ثانیه</string>
+    <string name="ping_reachability">دسترسی</string>
+    <string name="ping_via_proxy">از طریق پروکسی</string>
+    <string name="ping_setup">اتصال</string>
+    <string name="ping_response">پاسخ</string>
+    <string name="ping_fail_timeout">اتمام وقت</string>
+    <string name="ping_fail_auth">خطای احراز هویت</string>
+    <string name="ping_fail_refused">رد شد</string>
+    <string name="ping_fail_unreachable">دسترسی نبود</string>
+    <string name="ping_fail_proxy">خطای پروکسی</string>
+    <string name="ping_fail_http">خطای HTTP</string>
+    <string name="ping_localhost_hint">127.0.0.1: فقط باز بودن پورت محلی را نشان می‌دهد</string>
+    <string name="settings_auto_ping">پینگ خودکار هنگام باز کردن فهرست</string>
+    <string name="settings_sort_latency">ترتیب بر اساس تأخیر</string>
+    <string name="ping_last">تست‌شده %1$s</string>
 </resources>

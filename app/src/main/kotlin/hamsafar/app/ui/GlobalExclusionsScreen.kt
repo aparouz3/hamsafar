@@ -39,7 +39,9 @@ import hamsafar.app.HamsafarApp
 import hamsafar.app.R
 import hamsafar.domain.AppSettings
 import hamsafar.domain.LanBypass
+import hamsafar.domain.OverviewScope
 import hamsafar.domain.RuleEntry
+import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.launch
 
 /**
@@ -179,9 +181,20 @@ fun OverviewScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
     val routes by container.routes.observe().collectAsState(initial = emptyList())
-    val routers by container.globalExclusions.observe().collectAsState(initial = emptyList())
+    val globals by container.globalExclusions.observe().collectAsState(initial = emptyList())
+    val proxies by container.proxies.observe().collectAsState(initial = emptyList())
+    val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val res = context.resources
     val appsLabel: (Int) -> String = { res.getString(R.string.rule_app_count, it) }
+
+    val router = TunnelRouter(
+        routes = routes,
+        globalExclusions = globals + if (settings.lanBypass) LanBypass.entries() else emptyList(),
+        defaultAction = settings.defaultAction()
+    )
+    val shadowed = router.shadowedIncludeIds()
+    val titles = routes.associate { it.id to routeTitle(it, proxies) }
+
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.overview_title), onBack) }) { padding ->
         Column(
             modifier = Modifier
@@ -190,23 +203,34 @@ fun OverviewScreen(onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
-            Text(stringResource(R.string.overview_global), style = MaterialTheme.typography.titleSmall)
-            routers.forEach { Text("• " + UiFormat.entrySummary(it, appsLabel)) }
-            routes.forEach { route ->
-                Text(
-                    "${route.id} · ${stringResource(R.string.overview_include)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-                route.includes.forEach { Text("• " + UiFormat.entrySummary(it, appsLabel)) }
-                Text("${route.id} · ${stringResource(R.string.overview_exclude)}")
-                route.excludes.forEach { Text("• " + UiFormat.entrySummary(it, appsLabel)) }
+            var lastRoute: String? = null
+            for (row in router.overview()) {
+                val scopeLabel = when (row.scope) {
+                    OverviewScope.GLOBAL -> stringResource(R.string.overview_global)
+                    OverviewScope.INCLUDE -> stringResource(R.string.overview_include)
+                    OverviewScope.EXCLUDE -> stringResource(R.string.overview_exclude)
+                    OverviewScope.DEFAULT -> stringResource(R.string.overview_default)
+                }
+                if (row.routeId != lastRoute || row.scope == OverviewScope.DEFAULT) {
+                    lastRoute = row.routeId
+                    Text(
+                        (row.routeId?.let { titles[it] ?: it } ?: "") +
+                            if (row.routeId == null) scopeLabel else " · " + scopeLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+                if (row.entry != null) {
+                    Text("• " + UiFormat.entrySummary(row.entry, appsLabel))
+                    if (row.entry.id in shadowed) {
+                        Text(
+                            stringResource(R.string.entry_shadowed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
             }
-            Text(
-                stringResource(R.string.overview_default),
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(top = 12.dp)
-            )
             Spacer(Modifier.height(32.dp))
         }
     }

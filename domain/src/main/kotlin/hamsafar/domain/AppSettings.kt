@@ -33,7 +33,10 @@ data class AppSettings(
     val udpOverProxy: Boolean = false,
     val dnsMode: DnsMode = DnsMode.FAKE_IP,
     /** Bypass LAN/private ranges; the ranges are generated, not stored. */
-    val lanBypass: Boolean = true
+    val lanBypass: Boolean = true,
+    /** Ping every proxy when the list opens; off by default (noisy traffic). */
+    val autoPingOnList: Boolean = false,
+    val sortByLatency: Boolean = false
 ) {
     /** Route decision applied to flows that match no rule. */
     fun defaultAction(): RouteDecision =

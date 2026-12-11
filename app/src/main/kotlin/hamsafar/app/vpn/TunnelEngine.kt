@@ -261,7 +261,14 @@ class TunnelEngine(
                 return
             }
             val flow = flowInfo(key, FlowInfo.Protocol.TCP)
-            when (val decision = snapshot.route(flow)) {
+            val explained = snapshot.explain(flow)
+            log(
+                "decide ${flow.dstIp}:${flow.dstPort} -> ${explained.decision}" +
+                    (explained.routeId?.let { " route=$it" } ?: "") +
+                    (explained.matchedEntryId?.let { " rule=$it" } ?: "") +
+                    (if (explained.globalExclusion) " global-exclusion" else "")
+            )
+            when (val decision = explained.decision) {
                 RouteDecision.Block -> {
                     log("block TCP ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
                     sendRstToClient()

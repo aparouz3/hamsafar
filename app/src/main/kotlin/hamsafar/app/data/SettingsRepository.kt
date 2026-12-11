@@ -36,6 +36,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.UDP_OVER_PROXY] = next.udpOverProxy
             prefs[Keys.DNS_MODE] = next.dnsMode.name
             prefs[Keys.LAN_BYPASS] = next.lanBypass
+            prefs[Keys.AUTO_PING] = next.autoPingOnList
+            prefs[Keys.SORT_LATENCY] = next.sortByLatency
         }
     }
 
@@ -48,7 +50,9 @@ class SettingsRepository(private val context: Context) {
         dnsMode = get(Keys.DNS_MODE)
             ?.let { runCatching { DnsMode.valueOf(it) }.getOrNull() }
             ?: DnsMode.FAKE_IP,
-        lanBypass = get(Keys.LAN_BYPASS) ?: true
+        lanBypass = get(Keys.LAN_BYPASS) ?: true,
+        autoPingOnList = get(Keys.AUTO_PING) ?: false,
+        sortByLatency = get(Keys.SORT_LATENCY) ?: false
     )
 
     private object Keys {
@@ -57,5 +61,7 @@ class SettingsRepository(private val context: Context) {
         val UDP_OVER_PROXY = booleanPreferencesKey("udp_over_proxy")
         val DNS_MODE = stringPreferencesKey("dns_mode")
         val LAN_BYPASS = booleanPreferencesKey("lan_bypass")
+        val AUTO_PING = booleanPreferencesKey("auto_ping")
+        val SORT_LATENCY = booleanPreferencesKey("sort_latency")
     }
 }
