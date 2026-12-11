@@ -1,6 +1,7 @@
 package hamsafar.domain.net
 
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
 
 /**
  * DNS wire-format subset needed for fake-IP mode.
@@ -139,6 +140,48 @@ object DnsCodec {
             }
         }
         return null
+    }
+
+    /**
+     * Extracts address records from a response packet: A records as dotted
+     * quads, AAAA records as compressed IPv6 text. Malformed tails are
+     * ignored, never thrown — a truncated answer is worth whatever it holds.
+     */
+    fun parseIps(buf: ByteArray, length: Int): List<String> {
+        if (length < 12) return emptyList()
+        var pos = 12
+        var i = 0
+        val qdCount = IpPacket.u16(buf, 4)
+        while (i < qdCount) {
+            val q = decodeName(buf, pos, length) ?: return emptyList()
+            pos = q.second + 4
+            if (pos > length) return emptyList()
+            i++
+        }
+        val anCount = IpPacket.u16(buf, 6)
+        val out = ArrayList<String>(anCount)
+        i = 0
+        while (i < anCount) {
+            val name = decodeName(buf, pos, length) ?: break
+            pos = name.second
+            if (pos + 10 > length) break
+            val type = IpPacket.u16(buf, pos)
+            val rclass = IpPacket.u16(buf, pos + 2)
+            val rdlen = IpPacket.u16(buf, pos + 8)
+            pos += 10
+            if (pos + rdlen > length) break
+            if (rclass == CLASS_IN) {
+                if (type == TYPE_A && rdlen == 4) {
+                    out += IpPacket.ipv4String(buf, pos)
+                } else if (type == TYPE_AAAA && rdlen == 16) {
+                    runCatching { InetAddress.getByAddress(buf.copyOfRange(pos, pos + 16)).hostAddress }
+                        .getOrNull()?.let { out += it }
+                }
+            }
+            pos += rdlen
+            i++
+        }
+        return out
     }
 
     /** Serializes a query packet; test helper and ROUTED-mode relay helper. */

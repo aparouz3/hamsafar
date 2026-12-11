@@ -14,6 +14,8 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import hamsafar.app.MainActivity
 import hamsafar.domain.FlowInfo
+import hamsafar.domain.localsocks.Socks5Server
+import hamsafar.domain.net.HostResolver
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -44,6 +46,10 @@ class HamsafarVpnService : VpnService() {
         const val FAKE_DNS_ADDRESS = "10.10.0.2"
         const val UPSTREAM_DNS = "8.8.8.8"
         const val UPSTREAM_DNS_FALLBACK = "1.1.1.1"
+        const val UPSTREAM_DNS_TERTIARY = "9.9.9.9"
+
+        /** Loopback SOCKS5 port for apps that bypass the TUN path. */
+        const val LOCAL_PROXY_PORT = 10800
 
         fun startIntent(context: Context): Intent =
             Intent(context, HamsafarVpnService::class.java).setAction(ACTION_START)
@@ -69,6 +75,12 @@ class HamsafarVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var engine: TunnelEngine? = null
     private var tunFd: ParcelFileDescriptor? = null
+    private var socksServer: Socks5Server? = null
+
+    /** Real-DNS resolver used by everything the app dials itself. */
+    @Volatile
+    var resolver: HostResolver? = null
+        private set
     @Volatile
     private var currentSnapshot: RoutingSnapshot = RoutingSnapshot.empty()
 
@@ -164,6 +176,12 @@ class HamsafarVpnService : VpnService() {
             }
         }
 
+        val hostResolver = HostResolver(
+            servers = listOf(UPSTREAM_DNS, UPSTREAM_DNS_FALLBACK, UPSTREAM_DNS_TERTIARY),
+            protect = { s -> protect(s) }
+        )
+        resolver = hostResolver
+
         val eng = TunnelEngine(
             tunIn = FileInputStream(fd.fileDescriptor),
             tunOut = FileOutputStream(fd.fileDescriptor),
@@ -174,11 +192,22 @@ class HamsafarVpnService : VpnService() {
             protectDatagram = { s -> protect(s) },
             fakeDnsAddress = FAKE_DNS_ADDRESS,
             upstreamDns = listOf(UPSTREAM_DNS, UPSTREAM_DNS_FALLBACK),
+            resolver = hostResolver,
             log = { msg -> android.util.Log.d("HamsafarVpn", msg) }
         )
         eng.updateSnapshot(currentSnapshot)
         engine = eng
         eng.start()
+
+        // Local SOCKS5: other apps point at 127.0.0.1:10800 and get the
+        // same route table without the TUN path. Best effort — a busy port
+        // must not take the whole VPN down.
+        val socks = Socks5Server(
+            port = LOCAL_PROXY_PORT,
+            dial = { host, port -> eng.openUpstream(host, port) },
+            log = { msg -> android.util.Log.d("HamsafarVpn", msg) }
+        )
+        if (runCatching { socks.start() }.isSuccess) socksServer = socks
     }
 
     private fun startForegroundWithNotification() {
@@ -210,11 +239,14 @@ class HamsafarVpnService : VpnService() {
 
     private fun shutdown() {
         VpnStatus.set(VpnStatus.State.STOPPING)
+        runCatching { socksServer?.stop() }
+        socksServer = null
         try {
             engine?.stop()
         } catch (_: Exception) {
         }
         engine = null
+        resolver = null
         try {
             tunFd?.close()
         } catch (_: IOException) {

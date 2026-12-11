@@ -7,6 +7,7 @@ import hamsafar.domain.ProxyType
 import hamsafar.domain.RouteDecision
 import hamsafar.domain.net.DnsCodec
 import hamsafar.domain.net.FlowKey
+import hamsafar.domain.net.HostResolver
 import hamsafar.domain.net.HttpConnect
 import hamsafar.domain.net.IpPacket
 import hamsafar.domain.net.ProxyDialException
@@ -51,6 +52,7 @@ class TunnelEngine(
     private val protectDatagram: (DatagramSocket) -> Boolean,
     private val fakeDnsAddress: String,
     private val upstreamDns: List<String>,
+    private val resolver: HostResolver,
     private val log: (String) -> Unit = {}
 ) {
     companion object {
@@ -78,6 +80,63 @@ class TunnelEngine(
 
     fun updateSnapshot(next: RoutingSnapshot) {
         snapshot = next
+    }
+
+    /**
+     * Opens one upstream connection for a host:port pair outside the TUN
+     * path — used by the local SOCKS5 server so other apps can borrow this
+     * route table. Applies the same route matching (domain rules included),
+     * proxy handshakes and protected sockets as tunnelled flows.
+     *
+     * Throws [ProxyDialException] when the route blocks the flow or no
+     * upstream can be reached.
+     */
+    fun openUpstream(host: String, port: Int): Socket {
+        require(port in 1..65535) { "port out of range: $port" }
+        val literal = HostResolver.isIpLiteral(host)
+        val flow = FlowInfo(
+            protocol = FlowInfo.Protocol.TCP,
+            srcIp = "127.0.0.1",
+            dstIp = if (literal) host else "",
+            srcPort = 0,
+            dstPort = port,
+            uid = -1,
+            packageName = null,
+            domain = if (literal) null else host.lowercase()
+        )
+        val snap = snapshot
+        val decision = snap.route(flow)
+        val s = Socket()
+        try {
+            if (!protectSocket(s)) throw ProxyDialException("protect() failed for upstream socket")
+            when (decision) {
+                RouteDecision.Block -> throw ProxyDialException("blocked by route")
+                is RouteDecision.Proxy -> {
+                    val profile = snap.proxy(decision.profileId)
+                        ?: throw ProxyDialException("proxy ${decision.profileId} missing/disabled")
+                    val addr = resolver.resolveAddress(profile.host)
+                        ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
+                    s.connect(InetSocketAddress(addr, profile.port), DIAL_TIMEOUT_MS)
+                    s.soTimeout = DIAL_TIMEOUT_MS
+                    val ins = s.getInputStream()
+                    val outs = s.getOutputStream()
+                    when (profile.type) {
+                        ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, host, port)
+                        ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, host, port)
+                    }
+                }
+                RouteDecision.Direct -> {
+                    val addr = resolver.resolveAddress(host)
+                        ?: throw ProxyDialException("cannot resolve $host")
+                    s.connect(InetSocketAddress(addr, port), DIAL_TIMEOUT_MS)
+                }
+            }
+            s.soTimeout = 0
+            return s
+        } catch (e: Exception) {
+            closeQuietly(s)
+            throw if (e is ProxyDialException) e else ProxyDialException(e.message ?: e.javaClass.simpleName)
+        }
     }
 
     fun start() {
@@ -294,7 +353,9 @@ class TunnelEngine(
                 if (!protectSocket(s)) {
                     throw ProxyDialException("protect() failed for proxy socket")
                 }
-                s.connect(InetSocketAddress(profile.host, profile.port), DIAL_TIMEOUT_MS)
+                val proxyAddr = resolver.resolveAddress(profile.host)
+                    ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
+                s.connect(InetSocketAddress(proxyAddr, profile.port), DIAL_TIMEOUT_MS)
                 s.soTimeout = DIAL_TIMEOUT_MS
                 val ins = s.getInputStream()
                 val outs = s.getOutputStream()
@@ -320,7 +381,12 @@ class TunnelEngine(
                 if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
                 // In fake-DNS mode the client dialed a 198.18.x.x placeholder;
                 // the socket must connect to the real name, not the placeholder.
-                s.connect(InetSocketAddress(hostFor(key), key.dstPort), DIAL_TIMEOUT_MS)
+                // The system resolver is fake while this VPN owns the network,
+                // so names go through the protected resolver, never getByName.
+                val target = hostFor(key)
+                val directAddr = resolver.resolveAddress(target)
+                    ?: throw ProxyDialException("cannot resolve $target")
+                s.connect(InetSocketAddress(directAddr, key.dstPort), DIAL_TIMEOUT_MS)
                 s.soTimeout = 0
                 attachSocket(s, "direct ${flow.dstIp}:${flow.dstPort}")
             } catch (e: Exception) {
@@ -478,7 +544,7 @@ class TunnelEngine(
 
         private fun sendTo(s: DatagramSocket, host: String, payload: ByteArray) {
             try {
-                val addr = InetAddress.getByName(host)
+                val addr = resolver.resolveAddress(host) ?: return
                 s.send(DatagramPacket(payload, payload.size, addr, key.dstPort))
             } catch (e: IOException) {
                 log("udp send failed: ${e.message}")

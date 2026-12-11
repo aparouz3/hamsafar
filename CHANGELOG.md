@@ -3,6 +3,28 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.5.0] — 2026-12-11
+
+### Fixed — tunnel still carried no traffic ("you're offline")
+- **Direct dials were poisoned by our own fake DNS.** While the VPN owns the default network the
+  system resolver returns 198.18.x.x placeholders, so every hostname the engine dialed (DIRECT
+  routes, proxy servers given by name, the UDP relay) landed on a placeholder that does not exist on
+  the real network — connections hung or failed, apps reported offline. All lookups in the data
+  plane now go through `HostResolver`: real DNS over protected UDP sockets (8.8.8.8, 1.1.1.1,
+  9.9.9.9), 10-minute cache, fake-pool answers always rejected, system resolver only as a last
+  resort and never for 198.18/15 answers.
+- Proxy ping resolves through the same protected resolver instead of the fake system resolver.
+
+### Added — local SOCKS5 proxy on 127.0.0.1:10800
+- The app now also listens on loopback port **10800** (SOCKS5, no auth) whenever the VPN is
+  running. Connections arriving there are routed through the same route table and proxies as
+  tunnelled flows — useful for apps that bypass the TUN path or for adb-forwarded tooling.
+  CONNECT only; BIND/UDP ASSOCIATE are refused per RFC 1928.
+
+### Tests
+- `HostResolverTest` (fake UDP DNS server: resolve, cache, A/AAAA parsing, fake-pool rejection)
+  and `Socks5ServerTest` (byte relay, refused dial, bad command) — 102 domain tests.
+
 ## [0.4.1] — 2026-12-11
 
 ### Fixed — tunnel carried no traffic

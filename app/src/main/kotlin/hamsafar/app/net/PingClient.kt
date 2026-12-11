@@ -56,7 +56,12 @@ object PingClient {
         try {
             HamsafarVpnService.active?.protect(socket)
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(profile.host, profile.port), timeoutMs)
+            // While the VPN is up the system resolver hands out fake
+            // 198.18.x.x placeholders; resolve through the same protected
+            // resolver the tunnel uses. No live tunnel → plain lookup.
+            val addr = HamsafarVpnService.active?.resolver?.resolveAddress(profile.host)
+                ?: java.net.InetAddress.getByName(profile.host)
+            socket.connect(InetSocketAddress(addr, profile.port), timeoutMs)
             val reachableMs = elapsedMs(start)
 
             val ins = BufferedInputStream(socket.getInputStream())
