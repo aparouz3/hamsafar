@@ -25,6 +25,10 @@ Thumbs.db
 *.aab
 *.dex
 *.class
+*.jks
+*.keystore
+*.p12
+release.keystore
 
 # Test
 *.ec

@@ -29,6 +29,36 @@ android {
         compose = true
     }
 
+    // Release signing is supplied by the Release workflow as env vars:
+    // ANDROID_KEYSTORE_BASE64 (base64 of the .jks), KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD.
+    // Absent locally / on normal CI pushes, so debug flows are unaffected.
+    val keystoreB64 = System.getenv("ANDROID_KEYSTORE_BASE64")
+    signingConfigs {
+        if (!keystoreB64.isNullOrBlank()) {
+            create("release") {
+                val ksFile = layout.buildDirectory.file("release.keystore").get().asFile
+                ksFile.parentFile.mkdirs()
+                ksFile.writeBytes(java.util.Base64.getDecoder().decode(keystoreB64))
+                storeFile = ksFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
     packaging {
         resources.excludes += "META-INF/*.kotlin_module"
     }

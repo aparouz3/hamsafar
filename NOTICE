@@ -1,0 +1,13 @@
+NOTICE
+
+Hamsafar
+Copyright 2026 Hirad
+
+This product includes software adapted from xVanTuring/free-proxy
+(https://github.com/xVanTuring/free-proxy), licensed under the Apache License,
+Version 2.0.
+
+The userspace TCP/IP stack, SOCKS5 and HTTP CONNECT dialers, and the TUN
+dispatch model in this repository are derived from that project's design and
+code and have been modified for per-flow rule-based routing, fake-DNS domain
+preservation, and Android VpnService integration.
