@@ -123,6 +123,23 @@ fun RoutesScreen(
         if (settings.autoPingOnList && proxies.isNotEmpty()) pingProfiles(proxies)
     }
 
+    // Self-heal: every proxy needs a route row (that is where its rules live)
+    // and the built-in DIRECT/BLOCK routes must always be present. Older
+    // databases and fresh installs could miss them, which made the rule
+    // screens unreachable.
+    LaunchedEffect(routes, proxies) {
+        val have = routes.map { it.id }.toSet()
+        if (proxies.any { it.id !in have }) {
+            proxies.filter { it.id !in have }.forEach { container.routes.upsert(proxyRouteFor(it)) }
+        }
+        if (RouteIds.DIRECT !in have) {
+            container.routes.upsert(TunnelRoute(RouteIds.DIRECT, RouteKind.DIRECT))
+        }
+        if (RouteIds.BLOCK !in have) {
+            container.routes.upsert(TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK))
+        }
+    }
+
     val display = if (settings.sortByLatency) {
         routes.sortedBy { route ->
             val via = results[route.id]?.viaProxyMs
@@ -334,11 +351,14 @@ internal fun routeTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String
 fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyProfile) -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
-    val routes by container.routes.observe().collectAsState(initial = emptyList())
+    // Null until Room's first emission: closing on the initial empty list
+    // used to bounce the screen straight back and hide the rule lists.
+    val loadedRoutes by container.routes.observe().collectAsState(initial = null)
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
     val globals by container.globalExclusions.observe().collectAsState(initial = emptyList())
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
+    val routes = loadedRoutes.orEmpty()
     val route = routes.firstOrNull { it.id == routeId }
     val shadowed = TunnelRouter(
         routes = routes,
@@ -348,6 +368,21 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
 
     var editing by remember { mutableStateOf<Pair<Boolean, RuleEntry?>?>(null) } // (isExclude, entry)
 
+    // A proxy whose route row was never written still gets an (empty) route,
+    // so its include/exclude lists stay reachable instead of vanishing.
+    LaunchedEffect(loadedRoutes, routeId) {
+        if (loadedRoutes != null && route == null) {
+            proxies.firstOrNull { it.id == routeId }?.let { profile ->
+                container.routes.upsert(proxyRouteFor(profile))
+            }
+        }
+    }
+    if (loadedRoutes == null || (route == null && proxies.any { it.id == routeId })) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.CircularProgressIndicator()
+        }
+        return
+    }
     if (route == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -375,6 +410,14 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                         Text(
                             stringResource(R.string.ping_localhost_hint),
                             style = MaterialTheme.typography.bodySmall
+                        )
+                        // A local proxy is fed by another app (V2rayNG etc.);
+                        // that app's own uplink traffic must stay outside the
+                        // tunnel or it re-enters this proxy in a loop.
+                        Text(
+                            stringResource(R.string.route_loopback_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }

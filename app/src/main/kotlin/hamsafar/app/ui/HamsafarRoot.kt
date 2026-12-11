@@ -1,8 +1,13 @@
 package hamsafar.app.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,11 +82,44 @@ private sealed interface Screen {
     data object Permissions : Screen
 }
 
+/** Parent screen for the hardware back button; null means "exit". */
+private fun parentOf(screen: Screen): Screen? = when (screen) {
+    Screen.Home -> null
+    Screen.Routes, Screen.Global, Screen.Overview, Screen.Settings, Screen.Permissions -> Screen.Home
+    is Screen.RouteDetail -> Screen.Routes
+    is Screen.ProxyEdit -> screen.profile?.let { Screen.RouteDetail(it.id) } ?: Screen.Routes
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun HamsafarRoot(onToggleVpn: () -> Unit) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val context = LocalContext.current
     val reconnect: () -> Unit = { restartTunnelIfRunning(context) }
+
+    // Back button: one press steps back one screen. On Home, two presses
+    // within 2 s exit the app; the first press only warns.
+    val exitHint = stringResource(R.string.exit_confirm)
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+    BackHandler {
+        val parent = parentOf(screen)
+        if (parent != null) {
+            screen = parent
+        } else {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastBackPressMs < 2000L) {
+                context.findActivity()?.finish()
+            } else {
+                lastBackPressMs = now
+                Toast.makeText(context, exitHint, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     when (val s = screen) {
         Screen.Home -> HomeScreen(

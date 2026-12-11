@@ -3,6 +3,29 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.3.1] — 2026-12-11
+
+### Fixed
+- **Tunnel carried no traffic in fake-IP mode.** DIRECT flows (and UDP datagrams) were dialed to
+  the 198.18.x.x placeholder address instead of the real host, so every connection the engine did
+  not send through a proxy was reset. Direct dialing and UDP now resolve the placeholder back to
+  the domain first. This was why every site and app failed while ping stayed green.
+- **Rules were unreachable from a proxy.** The proxy detail screen closed itself before Room's
+  first emission (it read an empty route list and called `onBack()` immediately). It now shows a
+  spinner until the list arrives; a proxy without a route row gets one created on the spot.
+- Route rows are self-healed: every proxy gets its route, and the built-in DIRECT/BLOCK routes are
+  always inserted, so an old or partially migrated database no longer hides rule lists.
+
+### Added
+- Back button: one press goes back one screen; on Home a second press within 2 s exits
+  (first press only shows a hint).
+- Hint on loopback proxies: exclude the app that provides the local proxy (e.g. V2rayNG), otherwise
+  its own uplink traffic loops back into the proxy.
+
+### Notes
+- Upgrades install over the existing app: same `applicationId`, same release keystore, higher
+  `versionCode`. No uninstall, no data loss.
+
 ## [0.3.0] — unreleased
 
 ### Changed — routing model

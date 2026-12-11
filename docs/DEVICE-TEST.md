@@ -31,6 +31,28 @@ The v0.2.x → v0.3.0 migration is unit-tested but has never run on a device.
 - [ ] Disconnect → state idle, notification gone, `adb shell dumpsys connectivity | grep VPN` shows
       nothing owned by `hamsafar.app`.
 
+## 2b. Back button
+
+- [ ] On any inner screen (Proxies, Proxy detail, Settings, …) one back press returns to the
+      previous screen — the app stays open.
+- [ ] On Home the first back press shows "Press back again to exit"; a second press within two
+      seconds closes the app. Waiting longer than two seconds resets the warning.
+
+## 2c. Local proxy provider (V2rayNG in "only proxy" mode)
+
+Setup: V2rayNG connected to a working config with the local SOCKS port listening (default
+`127.0.0.1:10808`); Hamsafar connects to that local SOCKS5 port.
+
+- [ ] Add V2rayNG (`com.v2ray.ang`) to **Global exclusions**. Without it the provider's own
+      uplink traffic is pulled back into the tunnel and loops.
+- [ ] Default action DIRECT: browsing works even with no include rules (direct dial resolves the
+      fake-IP placeholder back to the domain — this was the 0.3.0 "tunnel opens nothing" bug).
+- [ ] In the local proxy's Include list, add an entry with no conditions (a catch-all): with
+      V2rayNG excluded, sites open through the proxy and `curl ifconfig.me` shows the proxy's
+      exit IP. The rule row is labelled as catch-all.
+- [ ] `adb logcat | grep decide` shows `route=<proxy id>` for browser flows and `route=@lan`/
+      exclusions for V2rayNG's own flows.
+
 ## 3. Permissions check + app picker (Samsung)
 
 - [ ] Permissions screen reports the full app list is visible; count roughly matches

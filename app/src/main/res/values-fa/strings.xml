@@ -161,6 +161,8 @@
     <string name="ping_fail_proxy">خطای پروکسی</string>
     <string name="ping_fail_http">خطای HTTP</string>
     <string name="ping_localhost_hint">127.0.0.1: فقط باز بودن پورت محلی را نشان می‌دهد</string>
+    <string name="route_loopback_hint">این پروکسی روی همین گوشی اجرا می‌شود. اپی که پروکسی را می‌دهد (مثل V2rayNG) را در Global exclusions اضافه کن، وگرنه ترافیک خودش به همین پروکسی برمی‌گردد و حلقه می‌شود.</string>
+    <string name="exit_confirm">برای خروج دوباره دکمهٔ برگشت را بزن</string>
     <string name="settings_auto_ping">پینگ خودکار هنگام باز کردن فهرست</string>
     <string name="settings_sort_latency">ترتیب بر اساس تأخیر</string>
     <string name="ping_last">تست‌شده %1$s</string>

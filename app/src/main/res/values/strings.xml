@@ -106,6 +106,8 @@
     <string name="route_builtin_direct">DIRECT (built-in)</string>
     <string name="route_builtin_block">BLOCK (built-in)</string>
     <string name="route_priority_hint">Order is priority: drag the handle to reorder. First matching route wins.</string>
+    <string name="route_loopback_hint">This proxy runs on this phone. Exclude the app that provides it (e.g. V2rayNG) under Global exclusions, otherwise its own uplink traffic loops back into this proxy.</string>
+    <string name="exit_confirm">Press back again to exit</string>
     <string name="route_move_up">Move up</string>
     <string name="route_move_down">Move down</string>
     <string name="route_connection">Connection</string>

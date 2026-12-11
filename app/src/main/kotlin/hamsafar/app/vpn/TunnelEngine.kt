@@ -318,7 +318,9 @@ class TunnelEngine(
             try {
                 s = Socket()
                 if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
-                s.connect(InetSocketAddress(key.dstIp, key.dstPort), DIAL_TIMEOUT_MS)
+                // In fake-DNS mode the client dialed a 198.18.x.x placeholder;
+                // the socket must connect to the real name, not the placeholder.
+                s.connect(InetSocketAddress(hostFor(key), key.dstPort), DIAL_TIMEOUT_MS)
                 s.soTimeout = 0
                 attachSocket(s, "direct ${flow.dstIp}:${flow.dstPort}")
             } catch (e: Exception) {
@@ -466,8 +468,17 @@ class TunnelEngine(
         fun send(payload: ByteArray) {
             lastActiveMs = System.currentTimeMillis()
             val s = socket ?: return
+            // Fake-DNS destinations are placeholders; the datagram must go to
+            // the real name. Name resolution can block, so keep it off the
+            // TUN reader thread.
+            val name = fakeDns.reverseLookup(key.dstIp)
+            if (name == null) sendTo(s, key.dstIp, payload)
+            else dialers.execute { sendTo(s, name, payload) }
+        }
+
+        private fun sendTo(s: DatagramSocket, host: String, payload: ByteArray) {
             try {
-                val addr = InetAddress.getByName(key.dstIp) // literal IP: no DNS
+                val addr = InetAddress.getByName(host)
                 s.send(DatagramPacket(payload, payload.size, addr, key.dstPort))
             } catch (e: IOException) {
                 log("udp send failed: ${e.message}")
