@@ -17,13 +17,19 @@ class UiFormatTest {
     )
 
     @Test
-    fun proxyNameResolvesKnownProxy() {
-        assertEquals("Fast", UiFormat.proxyName(TunnelRoute("p1", RouteKind.PROXY), proxies))
+    fun ruleTitleUsesTargetProxyName() {
+        assertEquals("Fast", UiFormat.ruleTitle(TunnelRoute("r1", RouteKind.PROXY, target = "p1"), proxies))
     }
 
     @Test
-    fun proxyNameNullWhenMissing() {
-        assertNull(UiFormat.proxyName(TunnelRoute("gone", RouteKind.PROXY), proxies))
+    fun ruleTitlePrefersRuleName() {
+        val route = TunnelRoute("r1", RouteKind.PROXY, name = "My rule", target = "p1")
+        assertEquals("My rule", UiFormat.ruleTitle(route, proxies))
+    }
+
+    @Test
+    fun ruleTitleNullWhenProxyMissing() {
+        assertNull(UiFormat.ruleTitle(TunnelRoute("r1", RouteKind.PROXY, target = "gone"), proxies))
     }
 
     @Test
