@@ -144,6 +144,18 @@ class TunnelEngine(
         return listOfNotNull(primary, fallback)
     }
 
+    /**
+     * A fresh socket ready for protect(). VpnService.protect() only works on
+     * a socket that already has an fd; an unbound `Socket()` has none, so the
+     * call returns false on every Android version. Binding to the wildcard
+     * address first gives it one.
+     */
+    private fun newDialSocket(): Socket {
+        val s = Socket()
+        s.bind(InetSocketAddress(0))
+        return s
+    }
+
     /** Connects to [profile] and completes the SOCKS5/HTTP handshake. */
     private fun openViaProxy(
         profile: ProxyProfile,
@@ -152,7 +164,7 @@ class TunnelEngine(
     ): Socket {
         var s: Socket? = null
         try {
-            s = Socket()
+            s = newDialSocket()
             if (!protectSocket(s)) throw ProxyDialException("protect() failed for proxy socket")
             val addr = resolver.resolveAddress(profile.host)
                 ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
@@ -176,7 +188,7 @@ class TunnelEngine(
     private fun openDirect(host: String, port: Int): Socket {
         var s: Socket? = null
         try {
-            s = Socket()
+            s = newDialSocket()
             if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
             val addr = resolver.resolveAddress(host)
                 ?: throw ProxyDialException("cannot resolve $host")
@@ -379,6 +391,12 @@ class TunnelEngine(
                     (if (explained.globalExclusion) " global-exclusion" else "") +
                     (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?")
             )
+            if (key.dstIp == fakeDnsAddress && key.dstPort != 53) {
+                log("drop non-dns traffic to fake dns ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                sendRstToClient()
+                finishQuietly()
+                return
+            }
             when (val decision = explained.decision) {
                 RouteDecision.Block -> {
                     log("block TCP ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
@@ -439,7 +457,7 @@ class TunnelEngine(
         private fun dialDirect(flow: FlowInfo) {
             var s: Socket? = null
             try {
-                s = Socket()
+                s = newDialSocket()
                 if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
                 // In fake-DNS mode the client dialed a 198.18.x.x placeholder;
                 // the socket must connect to the real name, not the placeholder.

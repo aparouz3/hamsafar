@@ -54,6 +54,8 @@ object PingClient {
         val start = System.nanoTime()
         val socket = Socket()
         try {
+            // protect() needs a bound fd; unbound sockets always fail it.
+            socket.bind(InetSocketAddress(0))
             HamsafarVpnService.active?.protect(socket)
             socket.tcpNoDelay = true
             // While the VPN is up the system resolver hands out fake
