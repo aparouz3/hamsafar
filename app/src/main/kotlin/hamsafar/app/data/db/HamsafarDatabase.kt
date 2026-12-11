@@ -72,7 +72,7 @@ abstract class HamsafarDatabase : RoomDatabase() {
                 for ((index, route) in result.routes.withIndex()) {
                     db.execSQL(
                         "INSERT OR REPLACE INTO routes (id, kind, position, enabled) VALUES (?, ?, ?, 1)",
-                        arrayOf(route.id, route.kind.name, index)
+                        arrayOf<Any?>(route.id, route.kind.name, index)
                     )
                     writeEntries(db, route)
                 }
@@ -84,7 +84,7 @@ abstract class HamsafarDatabase : RoomDatabase() {
                     db.execSQL(
                         "INSERT OR REPLACE INTO route_entries (id, routeId, listType, enabled, position, " +
                             "apps, domains, targets, ports, protocols) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        arrayOf(
+                        arrayOf<Any?>(
                             e.id, route.id, listType, if (e.enabled) 1 else 0, index,
                             encodeList(e.apps), encodeList(e.domains), encodeList(e.targets),
                             encodeList(e.ports), encodeProtocols(e.protocols)
