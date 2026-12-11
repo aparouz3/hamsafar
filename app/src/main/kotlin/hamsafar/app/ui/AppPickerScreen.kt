@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import hamsafar.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Full-screen picker over every installed app.
@@ -74,7 +76,7 @@ fun AppPickerDialog(
     LaunchedEffect(includeSystem) {
         apps = null
         apps = loadInstalledApps(context, includeSystem)
-        diag = appListDiagnostics(context)
+        diag = withContext(Dispatchers.IO) { appListDiagnostics(context) }
     }
 
     val list = remember(apps, search, selected) {

@@ -79,7 +79,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
         )
     }
 
-    suspend fun refresh() {
+    fun refresh() {
         diag = appListDiagnostics(context)
         vpnPrepared = VpnService.prepare(context) == null
         notificationsGranted =

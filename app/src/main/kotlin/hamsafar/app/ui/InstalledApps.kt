@@ -102,8 +102,8 @@ suspend fun loadInstalledApps(context: Context, includeSystem: Boolean): List<Ap
     return raw.map { AppEntry(it.label, it.packageName, it.isSystem, it.icon?.asImageBitmap()) }
 }
 
-suspend fun appListDiagnostics(context: Context): AppListDiagnostics =
-    withContext(Dispatchers.IO) { readDiagnostics(context, context.packageManager) }
+fun appListDiagnostics(context: Context): AppListDiagnostics =
+    readDiagnostics(context, context.packageManager)
 
 private fun readDiagnostics(context: Context, pm: PackageManager): AppListDiagnostics {
     val installed = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())

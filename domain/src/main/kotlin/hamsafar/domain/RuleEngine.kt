@@ -10,6 +10,7 @@ package hamsafar.domain
  * [domain] is set when [dstIp] came from the fake-DNS pool, i.e. the app
  * resolved the name locally and the real DNS query never left the device.
  */
+@kotlinx.serialization.Serializable
 data class FlowInfo(
     val protocol: Protocol,
     val srcIp: String,

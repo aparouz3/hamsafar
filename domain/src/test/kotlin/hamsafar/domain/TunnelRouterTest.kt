@@ -1,0 +1,167 @@
+package hamsafar.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class TunnelRouterTest {
+
+    private fun flow(
+        pkg: String? = "com.example.app",
+        domain: String? = null,
+        ip: String = "1.1.1.1",
+        port: Int = 443,
+        proto: FlowInfo.Protocol = FlowInfo.Protocol.TCP
+    ) = FlowInfo(
+        protocol = proto,
+        srcIp = "10.10.0.2",
+        dstIp = ip,
+        srcPort = 40000,
+        dstPort = port,
+        uid = 10001,
+        packageName = pkg,
+        domain = domain
+    )
+
+    private fun entry(
+        id: String,
+        apps: List<String> = emptyList(),
+        domains: List<String> = emptyList(),
+        targets: List<String> = emptyList()
+    ) = RuleEntry(id = id, apps = apps, domains = domains, targets = targets)
+
+    @Test
+    fun firstMatchingRouteWins() {
+        val a = TunnelRoute("a", RouteKind.PROXY, includes = listOf(entry("a1", apps = listOf("com.example.app"))))
+        val b = TunnelRoute("b", RouteKind.PROXY, includes = listOf(entry("b1", apps = listOf("com.example.app"))))
+        val router = TunnelRouter(listOf(a, b))
+        assertEquals(RouteDecision.Proxy("a"), router.route(flow()))
+    }
+
+    @Test
+    fun noMatchFallsToDefault() {
+        val router = TunnelRouter(emptyList(), defaultAction = RouteDecision.Block)
+        assertEquals(RouteDecision.Block, router.route(flow()))
+    }
+
+    @Test
+    fun excludeSkipsRouteAndContinues() {
+        val a = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1", apps = listOf("com.example.app"))),
+            excludes = listOf(entry("aex", domains = listOf("ads.example.com")))
+        )
+        val b = TunnelRoute("b", RouteKind.PROXY, includes = listOf(entry("b1", apps = listOf("com.example.app"))))
+        val router = TunnelRouter(listOf(a, b))
+
+        assertEquals(RouteDecision.Proxy("a"), router.route(flow(domain = "api.example.com")))
+        // domain learned from fake-DNS also drives exclude matching
+        assertEquals(RouteDecision.Proxy("b"), router.route(flow(domain = "ads.example.com")))
+    }
+
+    @Test
+    fun excludeBeatsIncludeInsideSameRoute() {
+        val a = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1", apps = listOf("com.example.app"))),
+            excludes = listOf(entry("aex", targets = listOf("1.1.1.1:443")))
+        )
+        val router = TunnelRouter(listOf(a), defaultAction = RouteDecision.Direct)
+        assertEquals(RouteDecision.Direct, router.route(flow(ip = "1.1.1.1")))
+        assertEquals(RouteDecision.Proxy("a"), router.route(flow(ip = "1.1.1.2")))
+    }
+
+    @Test
+    fun ipPortExcludeUsesRealDestination() {
+        val a = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1", apps = listOf("com.example.app"))),
+            excludes = listOf(entry("aex", targets = listOf("1.1.1.1:443")))
+        )
+        val router = TunnelRouter(listOf(a))
+        assertEquals(RouteDecision.Direct, router.route(flow(ip = "1.1.1.1", port = 443)))
+        assertEquals(RouteDecision.Proxy("a"), router.route(flow(ip = "1.1.1.1", port = 80)))
+    }
+
+    @Test
+    fun globalExclusionBeatsEverything() {
+        val a = TunnelRoute("a", RouteKind.PROXY, includes = listOf(entry("a1", apps = listOf("com.example.app"))))
+        val global = listOf(entry("g1", domains = listOf("example.com")))
+        val router = TunnelRouter(listOf(a), global)
+        val e = router.explain(flow(domain = "example.com"))
+        assertEquals(RouteDecision.Direct, e.decision)
+        assertTrue(e.globalExclusion)
+    }
+
+    @Test
+    fun pseudoRoutesWork() {
+        val direct = TunnelRoute(RouteIds.DIRECT, RouteKind.DIRECT, listOf(entry("d1", apps = listOf("com.game"))))
+        val block = TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK, listOf(entry("b1", domains = listOf("ads.example.com"))))
+        val router = TunnelRouter(listOf(direct, block))
+        assertEquals(RouteDecision.Direct, router.route(flow(pkg = "com.game")))
+        assertEquals(RouteDecision.Block, router.route(flow(pkg = "com.other", domain = "ads.example.com")))
+    }
+
+    @Test
+    fun disabledEntriesAreIgnored() {
+        val a = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1", apps = listOf("com.example.app")).copy(enabled = false))
+        )
+        val router = TunnelRouter(listOf(a), defaultAction = RouteDecision.Direct)
+        assertEquals(RouteDecision.Direct, router.route(flow()))
+    }
+
+    @Test
+    fun shadowDetection() {
+        val wide = TunnelRoute("a", RouteKind.PROXY, listOf(entry("a1", apps = listOf("com.example.app", "com.other"))))
+        val narrow = TunnelRoute("b", RouteKind.PROXY, listOf(entry("b1", apps = listOf("com.example.app"))))
+        val router = TunnelRouter(listOf(wide, narrow))
+        assertEquals(setOf("b1"), router.shadowedIncludeIds())
+    }
+
+    @Test
+    fun catchAllShadowsEverythingBelow() {
+        val a = TunnelRoute("a", RouteKind.PROXY, listOf(entry("a1")))
+        val b = TunnelRoute("b", RouteKind.PROXY, listOf(entry("b1", domains = listOf("example.com"))))
+        assertEquals(setOf("b1"), TunnelRouter(listOf(a, b)).shadowedIncludeIds())
+    }
+
+    @Test
+    fun disallowedPackagesFromAppOnlyGlobals() {
+        val global = listOf(
+            entry("g1", apps = listOf("com.example.app")),
+            RuleEntry(id = "g2", apps = listOf("com.mixed"), domains = listOf("example.com"))
+        )
+        val router = TunnelRouter(emptyList(), global)
+        assertEquals(setOf("com.example.app"), router.disallowedPackages())
+    }
+
+    @Test
+    fun overviewOrder() {
+        val a = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1")),
+            excludes = listOf(entry("a2"))
+        )
+        val rows = TunnelRouter(listOf(a), listOf(entry("g1"))).overview()
+        assertEquals(
+            listOf(
+                OverviewScope.GLOBAL to "g1",
+                OverviewScope.INCLUDE to "a1",
+                OverviewScope.EXCLUDE to "a2",
+                OverviewScope.DEFAULT to null
+            ),
+            rows.map { it.scope to it.entry?.id }
+        )
+    }
+
+    @Test
+    fun explainReportsRouteAndEntry() {
+        val a = TunnelRoute("a", RouteKind.PROXY, listOf(entry("a1", apps = listOf("com.example.app"))))
+        val e = TunnelRouter(listOf(a)).explain(flow())
+        assertEquals("a", e.routeId)
+        assertEquals("a1", e.matchedEntryId)
+        assertEquals(RouteDecision.Proxy("a"), e.decision)
+    }
+}
