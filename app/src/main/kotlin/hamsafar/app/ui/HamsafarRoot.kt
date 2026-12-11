@@ -90,7 +90,8 @@ private sealed interface Screen {
 /** Parent screen for the hardware back button; null means "exit". */
 private fun parentOf(screen: Screen): Screen? = when (screen) {
     Screen.Home -> null
-    Screen.Routes, Screen.Proxies, Screen.Global, Screen.Overview, Screen.Settings, Screen.Permissions -> Screen.Home
+    Screen.Routes, Screen.Proxies, Screen.Global, Screen.Settings -> Screen.Home
+    Screen.Overview, Screen.Permissions -> Screen.Settings
     is Screen.RouteDetail -> Screen.Routes
     is Screen.ProxyEdit -> if (screen.profile == null) Screen.Proxies else Screen.RouteDetail(screen.profile.id)
 }
@@ -131,9 +132,7 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
             onRoutes = { screen = Screen.Routes },
             onProxies = { screen = Screen.Proxies },
             onGlobal = { screen = Screen.Global },
-            onOverview = { screen = Screen.Overview },
             onSettings = { screen = Screen.Settings },
-            onPermissions = { screen = Screen.Permissions },
             onToggleVpn = onToggleVpn
         )
 
@@ -166,10 +165,14 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
             onReconnect = reconnect
         )
 
-        Screen.Overview -> OverviewScreen(onBack = { screen = Screen.Home })
+        Screen.Overview -> OverviewScreen(onBack = { screen = Screen.Settings })
 
-        Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
-        Screen.Permissions -> PermissionsScreen(onBack = { screen = Screen.Home })
+        Screen.Settings -> SettingsScreen(
+            onBack = { screen = Screen.Home },
+            onOverview = { screen = Screen.Overview },
+            onPermissions = { screen = Screen.Permissions }
+        )
+        Screen.Permissions -> PermissionsScreen(onBack = { screen = Screen.Settings })
     }
 }
 
@@ -194,9 +197,7 @@ private fun HomeScreen(
     onRoutes: () -> Unit,
     onProxies: () -> Unit,
     onGlobal: () -> Unit,
-    onOverview: () -> Unit,
     onSettings: () -> Unit,
-    onPermissions: () -> Unit,
     onToggleVpn: () -> Unit
 ) {
     val status by VpnStatus.snapshot.collectAsState()
@@ -256,16 +257,8 @@ private fun HomeScreen(
                 Text(stringResource(R.string.global_title))
             }
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onOverview, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.overview_title))
-            }
-            Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.nav_settings))
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.permissions_title))
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -436,12 +429,21 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
 // ----------------------------------------------------------------- settings
 
 @Composable
-private fun SettingsScreen(onBack: () -> Unit) {
+private fun SettingsScreen(
+    onBack: () -> Unit,
+    onOverview: () -> Unit,
+    onPermissions: () -> Unit
+) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
     var showLog by remember { mutableStateOf(false) }
+    var portText by remember(settings.localProxyPort) {
+        mutableStateOf(settings.localProxyPort.toString())
+    }
+    val portError = stringResource(R.string.settings_local_proxy_invalid)
+    val portInvalid = portText.toIntOrNull()?.let { it !in 1024..65535 } ?: true
 
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.nav_settings), onBack) }) { padding ->
         Column(
@@ -518,6 +520,63 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     onClick = { scope.launch { container.settings.update { it.copy(dnsMode = DnsMode.ROUTED) } } }
                 )
             }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                stringResource(R.string.settings_local_proxy),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(
+                    R.string.settings_local_proxy_hint,
+                    settings.effectiveLocalProxyPort()
+                ),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
+                    label = { Text(stringResource(R.string.proxy_port)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    isError = portInvalid,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(12.dp))
+                Button(
+                    onClick = {
+                        val port = portText.toIntOrNull() ?: return@Button
+                        scope.launch {
+                            container.settings.update { it.copy(localProxyPort = port) }
+                            // The listener is bound at tunnel start; apply now.
+                            restartTunnelIfRunning(context)
+                        }
+                    },
+                    enabled = !portInvalid && portText.toIntOrNull() != settings.localProxyPort
+                ) { Text(stringResource(R.string.action_save)) }
+            }
+            if (portInvalid) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    portError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Text(stringResource(R.string.settings_tools), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOverview, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.overview_title))
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.permissions_title))
+            }
+
             Spacer(Modifier.height(24.dp))
             Text(stringResource(R.string.settings_about), style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(24.dp))

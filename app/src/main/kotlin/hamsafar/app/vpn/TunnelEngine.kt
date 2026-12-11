@@ -110,36 +110,82 @@ class TunnelEngine(
         )
         val snap = snapshot
         val decision = snap.route(flow)
-        val s = Socket()
         try {
-            if (!protectSocket(s)) throw ProxyDialException("protect() failed for upstream socket")
             when (decision) {
                 RouteDecision.Block -> throw ProxyDialException("blocked by route")
                 is RouteDecision.Proxy -> {
-                    val profile = snap.proxy(decision.profileId)
-                        ?: throw ProxyDialException("proxy ${decision.profileId} missing/disabled")
-                    val addr = resolver.resolveAddress(profile.host)
-                        ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
-                    s.connect(InetSocketAddress(addr, profile.port), DIAL_TIMEOUT_MS)
-                    s.soTimeout = DIAL_TIMEOUT_MS
-                    val ins = s.getInputStream()
-                    val outs = s.getOutputStream()
-                    when (profile.type) {
-                        ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, host, port)
-                        ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, host, port)
+                    val chain = proxyChain(snap, decision)
+                    if (chain.isEmpty()) {
+                        throw ProxyDialException("proxy ${decision.profileId} missing/disabled")
                     }
+                    var last: Exception? = null
+                    for (profile in chain) {
+                        try {
+                            return openViaProxy(profile, host, port)
+                        } catch (e: Exception) {
+                            last = e
+                        }
+                    }
+                    throw ProxyDialException("all proxies failed: ${last?.message}")
                 }
-                RouteDecision.Direct -> {
-                    val addr = resolver.resolveAddress(host)
-                        ?: throw ProxyDialException("cannot resolve $host")
-                    s.connect(InetSocketAddress(addr, port), DIAL_TIMEOUT_MS)
-                }
+                RouteDecision.Direct -> return openDirect(host, port)
+            }
+        } catch (e: Exception) {
+            throw if (e is ProxyDialException) e else ProxyDialException(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Primary proxy plus the route's fallback proxy, de-duplicated. */
+    private fun proxyChain(snap: RoutingSnapshot, decision: RouteDecision.Proxy): List<ProxyProfile> {
+        val primary = snap.proxy(decision.profileId)
+        val fallback = decision.fallbackProfileId
+            ?.let { snap.proxy(it) }
+            ?.takeIf { it.id != primary?.id }
+        return listOfNotNull(primary, fallback)
+    }
+
+    /** Connects to [profile] and completes the SOCKS5/HTTP handshake. */
+    private fun openViaProxy(
+        profile: ProxyProfile,
+        targetHost: String,
+        targetPort: Int
+    ): Socket {
+        var s: Socket? = null
+        try {
+            s = Socket()
+            if (!protectSocket(s)) throw ProxyDialException("protect() failed for proxy socket")
+            val addr = resolver.resolveAddress(profile.host)
+                ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
+            s.connect(InetSocketAddress(addr, profile.port), DIAL_TIMEOUT_MS)
+            s.soTimeout = DIAL_TIMEOUT_MS
+            val ins = s.getInputStream()
+            val outs = s.getOutputStream()
+            when (profile.type) {
+                ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, targetHost, targetPort)
+                ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, targetHost, targetPort)
             }
             s.soTimeout = 0
             return s
         } catch (e: Exception) {
             closeQuietly(s)
-            throw if (e is ProxyDialException) e else ProxyDialException(e.message ?: e.javaClass.simpleName)
+            throw e
+        }
+    }
+
+    /** Protected direct socket to [host]:[port]. */
+    private fun openDirect(host: String, port: Int): Socket {
+        var s: Socket? = null
+        try {
+            s = Socket()
+            if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
+            val addr = resolver.resolveAddress(host)
+                ?: throw ProxyDialException("cannot resolve $host")
+            s.connect(InetSocketAddress(addr, port), DIAL_TIMEOUT_MS)
+            s.soTimeout = 0
+            return s
+        } catch (e: Exception) {
+            closeQuietly(s)
+            throw e
         }
     }
 
@@ -341,8 +387,8 @@ class TunnelEngine(
                 }
 
                 is RouteDecision.Proxy -> {
-                    val profile = snapshot.proxy(decision.profileId)
-                    if (profile == null) {
+                    val chain = proxyChain(snapshot, decision)
+                    if (chain.isEmpty()) {
                         // A deleted/disabled profile must not kill the flow:
                         // fall back to the default action instead of an RST.
                         if (snapshot.settings.killSwitch) {
@@ -354,38 +400,39 @@ class TunnelEngine(
                             dialDirect(flow)
                         }
                     } else {
-                        dialProxy(profile, flow)
+                        dialProxy(chain, flow)
                     }
                 }
                 RouteDecision.Direct -> dialDirect(flow)
             }
         }
 
-        private fun dialProxy(profile: ProxyProfile, flow: FlowInfo) {
-            var s: Socket? = null
-            try {
-                s = Socket()
-                if (!protectSocket(s)) {
-                    throw ProxyDialException("protect() failed for proxy socket")
+        /** Tries [chain] in order; the fallback proxy covers a dead primary. */
+        private fun dialProxy(chain: List<ProxyProfile>, flow: FlowInfo) {
+            val target = hostFor(key)
+            var last: Exception? = null
+            for ((index, profile) in chain.withIndex()) {
+                var s: Socket? = null
+                try {
+                    s = openViaProxy(profile, target, key.dstPort)
+                    attachSocket(s, "proxy ${profile.name} ${flow.dstIp}:${flow.dstPort}")
+                    if (index > 0) {
+                        log("fallback proxy ${profile.name} connected ${flow.dstIp}:${flow.dstPort}")
+                    }
+                    return
+                } catch (e: Exception) {
+                    closeQuietly(s)
+                    last = e
+                    log("proxy dial failed (${profile.name}) ${flow.dstIp}:${flow.dstPort}: ${e.message}")
                 }
-                val proxyAddr = resolver.resolveAddress(profile.host)
-                    ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
-                s.connect(InetSocketAddress(proxyAddr, profile.port), DIAL_TIMEOUT_MS)
-                s.soTimeout = DIAL_TIMEOUT_MS
-                val ins = s.getInputStream()
-                val outs = s.getOutputStream()
-                val target = hostFor(key)
-                when (profile.type) {
-                    ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, target, key.dstPort)
-                    ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, target, key.dstPort)
-                }
-                s.soTimeout = 0
-                attachSocket(s, "proxy ${profile.name} ${flow.dstIp}:${flow.dstPort}")
-            } catch (e: Exception) {
-                closeQuietly(s)
-                log("proxy dial failed (${profile.name}) ${flow.dstIp}:${flow.dstPort}: ${e.message}")
+            }
+            log("all proxies failed ${flow.dstIp}:${flow.dstPort}: ${last?.message}")
+            if (snapshot.settings.killSwitch) {
                 sendRstToClient()
                 finishQuietly()
+            } else {
+                log("falling back to direct ${flow.dstIp}:${flow.dstPort}")
+                dialDirect(flow)
             }
         }
 

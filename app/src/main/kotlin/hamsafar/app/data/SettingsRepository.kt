@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import hamsafar.domain.AppSettings
@@ -38,6 +39,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LAN_BYPASS] = next.lanBypass
             prefs[Keys.AUTO_PING] = next.autoPingOnList
             prefs[Keys.SORT_LATENCY] = next.sortByLatency
+            prefs[Keys.LOCAL_PROXY_PORT] = next.effectiveLocalProxyPort()
         }
     }
 
@@ -52,7 +54,8 @@ class SettingsRepository(private val context: Context) {
             ?: DnsMode.FAKE_IP,
         lanBypass = get(Keys.LAN_BYPASS) ?: true,
         autoPingOnList = get(Keys.AUTO_PING) ?: false,
-        sortByLatency = get(Keys.SORT_LATENCY) ?: false
+        sortByLatency = get(Keys.SORT_LATENCY) ?: false,
+        localProxyPort = get(Keys.LOCAL_PROXY_PORT) ?: AppSettings.DEFAULT_LOCAL_PROXY_PORT
     )
 
     private object Keys {
@@ -63,5 +66,6 @@ class SettingsRepository(private val context: Context) {
         val LAN_BYPASS = booleanPreferencesKey("lan_bypass")
         val AUTO_PING = booleanPreferencesKey("auto_ping")
         val SORT_LATENCY = booleanPreferencesKey("sort_latency")
+        val LOCAL_PROXY_PORT = intPreferencesKey("local_proxy_port")
     }
 }

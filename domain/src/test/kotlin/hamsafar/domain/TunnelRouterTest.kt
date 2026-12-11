@@ -39,6 +39,30 @@ class TunnelRouterTest {
     }
 
     @Test
+    fun fallbackTargetTravelsWithProxyDecision() {
+        val route = TunnelRoute(
+            "a", RouteKind.PROXY, target = "p1", fallbackTarget = "p2",
+            includes = listOf(entry("a1", apps = listOf("com.example.app")))
+        )
+        val router = TunnelRouter(listOf(route))
+        assertEquals(RouteDecision.Proxy("p1", "p2"), router.route(flow()))
+    }
+
+    @Test
+    fun blankOrSelfFallbackIsDropped() {
+        val blank = TunnelRoute(
+            "a", RouteKind.PROXY, target = "p1",
+            includes = listOf(entry("a1", apps = listOf("com.example.app")))
+        )
+        val self = TunnelRoute(
+            "b", RouteKind.PROXY, target = "p1", fallbackTarget = "p1",
+            includes = listOf(entry("b1", apps = listOf("com.example.app")))
+        )
+        assertEquals(RouteDecision.Proxy("p1"), TunnelRouter(listOf(blank)).route(flow()))
+        assertEquals(RouteDecision.Proxy("p1"), TunnelRouter(listOf(self)).route(flow()))
+    }
+
+    @Test
     fun fullIncludeTakesLeftoversRegardlessOfPosition() {
         val specific = TunnelRoute(
             "a", RouteKind.PROXY,

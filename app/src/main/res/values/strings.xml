@@ -23,6 +23,9 @@
     <string name="route_new_title">New route</string>
     <string name="route_name_label">Route name</string>
     <string name="route_target_label">Sends through</string>
+    <string name="route_fallback_label">Fallback proxy</string>
+    <string name="route_fallback_hint">Tried when the main proxy is unreachable or disabled. With no fallback, traffic goes direct unless kill switch is on.</string>
+    <string name="route_fallback_none">None</string>
     <string name="route_name_required">Give the route a name.</string>
     <string name="route_proxy_required">Add a proxy first, or choose DIRECT / BLOCK.</string>
     <string name="route_target_missing">The proxy this route used was deleted. Its traffic goes DIRECT.</string>
@@ -109,6 +112,10 @@
     <string name="settings_dns_mode">DNS mode</string>
     <string name="settings_dns_fake_ip">Fake-IP</string>
     <string name="settings_dns_routed">Routed</string>
+    <string name="settings_local_proxy">Local SOCKS5 proxy</string>
+    <string name="settings_local_proxy_hint">Apps can use 127.0.0.1:%1$d with this route table. Changing the port restarts the tunnel.</string>
+    <string name="settings_local_proxy_invalid">Port must be between 1024 and 65535</string>
+    <string name="settings_tools">Tools</string>
     <string name="settings_about">Hamsafar sends each connection through a proxy, direct, or blocked — based on the routes above. DNS queries to port 53 follow the same routes as other traffic.</string>
     <string name="route_include">Include</string>
     <string name="route_exclude">Exclude</string>

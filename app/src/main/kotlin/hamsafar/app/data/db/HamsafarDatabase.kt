@@ -19,7 +19,7 @@ import hamsafar.domain.TunnelRoute
         RouteEntryEntity::class,
         GlobalExclusionEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class HamsafarDatabase : RoomDatabase() {
@@ -32,8 +32,20 @@ abstract class HamsafarDatabase : RoomDatabase() {
 
         fun build(context: Context): HamsafarDatabase =
             Room.databaseBuilder(context.applicationContext, HamsafarDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
+
+        /**
+         * v6 adds the per-route fallback target (proxy id or DIRECT/BLOCK,
+         * empty = none). Existing routes keep no fallback.
+         */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `routes` ADD COLUMN `fallbackTarget` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
 
         /**
          * v5 adds the full-include flag: a route that claims every flow no

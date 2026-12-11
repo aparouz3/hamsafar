@@ -58,7 +58,7 @@ class HamsafarVpnService : VpnService() {
         )
 
         /** Loopback SOCKS5 port for apps that bypass the TUN path. */
-        const val LOCAL_PROXY_PORT = 10800
+        const val LOCAL_PROXY_PORT = hamsafar.domain.AppSettings.DEFAULT_LOCAL_PROXY_PORT
 
         fun startIntent(context: Context): Intent =
             Intent(context, HamsafarVpnService::class.java).setAction(ACTION_START)
@@ -214,15 +214,16 @@ class HamsafarVpnService : VpnService() {
             log = { msg -> tunnelLog(msg) }
         )
         eng.updateSnapshot(currentSnapshot)
+        val localPort = currentSnapshot.settings.effectiveLocalProxyPort()
         engine = eng
         eng.start()
-        tunnelLog("tunnel up: $TUN_ADDRESS, fake dns $FAKE_DNS_ADDRESS, socks 127.0.0.1:$LOCAL_PROXY_PORT")
+        tunnelLog("tunnel up: $TUN_ADDRESS, fake dns $FAKE_DNS_ADDRESS, socks 127.0.0.1:$localPort")
 
-        // Local SOCKS5: other apps point at 127.0.0.1:10800 and get the
-        // same route table without the TUN path. Best effort — a busy port
-        // must not take the whole VPN down.
+        // Local SOCKS5: other apps point at 127.0.0.1:<settings port> and
+        // get the same route table without the TUN path. Best effort — a
+        // busy port must not take the whole VPN down.
         val socks = Socks5Server(
-            port = LOCAL_PROXY_PORT,
+            port = localPort,
             dial = { host, port -> eng.openUpstream(host, port) },
             log = { msg -> tunnelLog(msg) }
         )

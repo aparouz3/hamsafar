@@ -37,19 +37,37 @@ class RoutingSnapshot(
     fun proxy(id: String): ProxyProfile? = proxies[id]?.takeIf { it.enabled }
 
     /** Routes one flow. [domain] is the fake-DNS name when dst is in the pool. */
-    fun route(flow: FlowInfo): RouteDecision {
-        val decision = router.route(flow)
-        if (decision is RouteDecision.Proxy) {
-            val profile = proxies[decision.profileId]
-            if (profile == null || !profile.enabled) {
-                return if (settings.killSwitch) RouteDecision.Block else RouteDecision.Direct
-            }
-        }
-        return decision
-    }
+    fun route(flow: FlowInfo): RouteDecision = resolve(router.route(flow))
 
     /** Same routing decision plus the route/entry that produced it, for logs. */
-    fun explain(flow: FlowInfo): RouteExplanation = router.explain(flow)
+    fun explain(flow: FlowInfo): RouteExplanation {
+        val explanation = router.explain(flow)
+        return explanation.copy(decision = resolve(explanation.decision))
+    }
+
+    /**
+     * Applies proxy liveness to a raw decision: a dead primary hands over to
+     * the route's fallback proxy; with no usable fallback the kill switch
+     * blocks, otherwise traffic goes direct. A live primary keeps its
+     * fallback attached so the engine can retry it after a dial failure.
+     */
+    private fun resolve(decision: RouteDecision): RouteDecision {
+        if (decision !is RouteDecision.Proxy) return decision
+        val primary = proxies[decision.profileId]
+        if (primary == null || !primary.enabled) {
+            val fallback = decision.fallbackProfileId
+                ?.let { proxies[it] }
+                ?.takeIf { it.enabled && it.id != decision.profileId }
+            if (fallback != null) return RouteDecision.Proxy(fallback.id)
+            return if (settings.killSwitch) RouteDecision.Block else RouteDecision.Direct
+        }
+        val fallbackId = decision.fallbackProfileId
+            ?.takeIf { it != decision.profileId }
+            ?.let { proxies[it] }
+            ?.takeIf { it.enabled }
+            ?.id
+        return RouteDecision.Proxy(decision.profileId, fallbackId)
+    }
 
     companion object {
         fun empty(settings: AppSettings = AppSettings()): RoutingSnapshot =

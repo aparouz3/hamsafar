@@ -379,6 +379,7 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
     var editing by remember { mutableStateOf<Pair<Boolean, RouteEntry?>?>(null) } // (isExclude, entry)
     var nameText by remember(routeId) { mutableStateOf<String?>(null) }
     var targetExpanded by remember { mutableStateOf(false) }
+    var fallbackExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (route == null && loadedRoutes == null) {
@@ -519,6 +520,51 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                     ) { Text(stringResource(R.string.route_edit_proxy)) }
+                }
+            }
+
+            if (route.kind == RouteKind.PROXY) {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    stringResource(R.string.route_fallback_label),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.route_fallback_hint),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                val fallbackName = proxies.firstOrNull { it.id == route.fallbackTarget }?.name
+                Box {
+                    OutlinedButton(
+                        onClick = { fallbackExpanded = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(fallbackName ?: stringResource(R.string.route_fallback_none))
+                    }
+                    DropdownMenu(
+                        expanded = fallbackExpanded,
+                        onDismissRequest = { fallbackExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.route_fallback_none)) },
+                            onClick = {
+                                fallbackExpanded = false
+                                scope.launch {
+                                    container.routes.upsert(route.copy(fallbackTarget = ""))
+                                }
+                            }
+                        )
+                        proxies.filter { it.id != route.target }.forEach { p ->
+                            DropdownMenuItem(text = { Text(p.name) }, onClick = {
+                                fallbackExpanded = false
+                                scope.launch {
+                                    container.routes.upsert(route.copy(fallbackTarget = p.id))
+                                }
+                            })
+                        }
+                    }
                 }
             }
 

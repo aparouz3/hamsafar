@@ -24,4 +24,13 @@ class AppSettingsTest {
         val s = AppSettings(defaultRoute = DefaultRoute.DIRECT, killSwitch = true)
         assertEquals(RouteDecision.Block, s.defaultAction())
     }
+
+    @Test
+    fun localProxyPortClampsToUnprivilegedRange() {
+        assertEquals(10800, AppSettings().effectiveLocalProxyPort())
+        assertEquals(9090, AppSettings(localProxyPort = 9090).effectiveLocalProxyPort())
+        assertEquals(10800, AppSettings(localProxyPort = 80).effectiveLocalProxyPort())
+        assertEquals(10800, AppSettings(localProxyPort = -1).effectiveLocalProxyPort())
+        assertEquals(65535, AppSettings(localProxyPort = 65535).effectiveLocalProxyPort())
+    }
 }

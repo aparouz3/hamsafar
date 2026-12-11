@@ -75,9 +75,19 @@ data class TunnelRoute(
      * by the built-in DEFAULT route so "everything else" has a named home
      * instead of falling through to the global default action.
      */
-    val fullInclude: Boolean = false
+    val fullInclude: Boolean = false,
+
+    /**
+     * Optional fallback, tried when [target]'s proxy is unreachable or
+     * deleted: another proxy id, or [RouteIds.DIRECT] / [RouteIds.BLOCK].
+     * Empty means no fallback (the kill-switch/default rules apply).
+     */
+    val fallbackTarget: String = ""
 ) {
     val isPseudo: Boolean get() = kind != RouteKind.PROXY
+
+    /** True when a non-empty fallback target is configured. */
+    val hasFallback: Boolean get() = fallbackTarget.isNotBlank()
 
     /** Human label for the target when no proxy name is available. */
     val targetLabel: String

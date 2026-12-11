@@ -47,7 +47,8 @@ fun RouteEntity.toDomain(entries: List<RouteEntryEntity>): TunnelRoute {
         includes = typed(LIST_INCLUDE),
         excludes = typed(LIST_EXCLUDE),
         enabled = enabled,
-        fullInclude = fullInclude
+        fullInclude = fullInclude,
+        fallbackTarget = fallbackTarget
     )
 }
 
@@ -83,7 +84,8 @@ fun TunnelRoute.toEntities(position: Int): List<Any> {
         kind = kind.name,
         position = position,
         enabled = enabled,
-        fullInclude = fullInclude
+        fullInclude = fullInclude,
+        fallbackTarget = fallbackTarget
     )
     return listOf(route) + rows(LIST_INCLUDE, includes) + rows(LIST_EXCLUDE, excludes)
 }

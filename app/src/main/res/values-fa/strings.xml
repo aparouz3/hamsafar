@@ -23,6 +23,9 @@
     <string name="route_new_title">مسیر جدید</string>
     <string name="route_name_label">نام مسیر</string>
     <string name="route_target_label">ارسال از طریق</string>
+    <string name="route_fallback_label">پروکسی جایگزین</string>
+    <string name="route_fallback_hint">وقتی پروکسی اصلی در دسترس نباشد یا غیرفعال شود امتحان می‌شود. بدون جایگزین، ترافیک مستقیم می‌رود مگر کیل‌سوییچ روشن باشد.</string>
+    <string name="route_fallback_none">هیچ‌کدام</string>
     <string name="route_name_required">برای مسیر اسم بگذارید.</string>
     <string name="route_proxy_required">ابتدا پروکسی اضافه کنید، یا مستقیم / مسدود را انتخاب کنید.</string>
     <string name="route_target_missing">پروکسی این مسیر حذف شده است. ترافیکش مستقیم می‌رود.</string>
@@ -109,6 +112,10 @@
     <string name="settings_dns_mode">حالت DNS</string>
     <string name="settings_dns_fake_ip">آی‌پی جعلی</string>
     <string name="settings_dns_routed">مسیریابی‌شده</string>
+    <string name="settings_local_proxy">پروکسی محلی SOCKS5</string>
+    <string name="settings_local_proxy_hint">اپ‌ها می‌توانند از 127.0.0.1:%1$d با همین جدول مسیرها استفاده کنند. تغییر پورت تونل را ری‌استارت می‌کند.</string>
+    <string name="settings_local_proxy_invalid">پورت باید بین ۱۰۲۴ تا ۶۵۵۳۵ باشد</string>
+    <string name="settings_tools">ابزارها</string>
     <string name="settings_about">همسفر هر اتصال را بر اساس مسیرهای بالا از پروکسی، مستقیم یا مسدود عبور می‌دهد. درخواست‌های DNS روی پورت ۵۳ هم از همان مسیرها پیروی می‌کنند.</string>
     <string name="route_include">ارسال</string>
     <string name="route_exclude">استثنا</string>

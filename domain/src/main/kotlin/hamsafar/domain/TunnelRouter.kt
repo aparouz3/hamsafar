@@ -109,7 +109,10 @@ class TunnelRouter(
     }
 
     private fun decisionFor(route: TunnelRoute): RouteDecision = when (route.kind) {
-        RouteKind.PROXY -> RouteDecision.Proxy(route.target)
+        RouteKind.PROXY -> RouteDecision.Proxy(
+            profileId = route.target,
+            fallbackProfileId = route.fallbackTarget.takeIf { it.isNotBlank() && it != route.target }
+        )
         RouteKind.DIRECT -> RouteDecision.Direct
         RouteKind.BLOCK -> RouteDecision.Block
     }

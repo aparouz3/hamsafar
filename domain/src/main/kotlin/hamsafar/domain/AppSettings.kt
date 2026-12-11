@@ -36,9 +36,23 @@ data class AppSettings(
     val lanBypass: Boolean = true,
     /** Ping every proxy when the list opens; off by default (noisy traffic). */
     val autoPingOnList: Boolean = false,
-    val sortByLatency: Boolean = false
+    val sortByLatency: Boolean = false,
+    /**
+     * Local SOCKS5 listener the tunnel exposes on loopback. Apps (and
+     * routes pointing at 127.0.0.1) can use it; changing it needs a
+     * tunnel restart.
+     */
+    val localProxyPort: Int = DEFAULT_LOCAL_PROXY_PORT
 ) {
     /** Route decision applied to flows that match no route. */
     fun defaultAction(): RouteDecision =
         if (killSwitch) RouteDecision.Block else defaultRoute.toRouteDecision()
+
+    /** Port clamped to the unprivileged range, for building the listener. */
+    fun effectiveLocalProxyPort(): Int =
+        localProxyPort.takeIf { it in 1024..65535 } ?: DEFAULT_LOCAL_PROXY_PORT
+
+    companion object {
+        const val DEFAULT_LOCAL_PROXY_PORT = 10800
+    }
 }
