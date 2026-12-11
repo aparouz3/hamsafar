@@ -79,6 +79,7 @@ private sealed interface Screen {
     data object Rules : Screen
     data class RuleEdit(val rule: RoutingRule?) : Screen
     data object Settings : Screen
+    data object Permissions : Screen
 }
 
 @Composable
@@ -89,6 +90,7 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
             onProxies = { screen = Screen.Proxies },
             onRules = { screen = Screen.Rules },
             onSettings = { screen = Screen.Settings },
+            onPermissions = { screen = Screen.Permissions },
             onToggleVpn = onToggleVpn
         )
 
@@ -113,6 +115,7 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
         )
 
         Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
+        Screen.Permissions -> PermissionsScreen(onBack = { screen = Screen.Home })
     }
 }
 
@@ -123,6 +126,7 @@ private fun HomeScreen(
     onProxies: () -> Unit,
     onRules: () -> Unit,
     onSettings: () -> Unit,
+    onPermissions: () -> Unit,
     onToggleVpn: () -> Unit
 ) {
     val status by VpnStatus.snapshot.collectAsState()
@@ -190,6 +194,10 @@ private fun HomeScreen(
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.nav_settings))
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.permissions_title))
             }
         }
     }
@@ -508,6 +516,7 @@ private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
     var cidrsText by remember { mutableStateOf(initial?.ipCidrs?.joinToString("\n") ?: "") }
     var portsText by remember { mutableStateOf(initial?.ports?.joinToString(",") ?: "") }
     var selectedApps by remember { mutableStateOf(initial?.apps?.toSet() ?: emptySet()) }
+    var pickerOpen by remember { mutableStateOf(false) }
     var tcp by remember { mutableStateOf(initial?.protocols?.contains(FlowInfo.Protocol.TCP) ?: false) }
     var udp by remember { mutableStateOf(initial?.protocols?.contains(FlowInfo.Protocol.UDP) ?: false) }
 
@@ -531,9 +540,6 @@ private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
         if (selectedProxyId == null) selectedProxyId = proxies.firstOrNull()?.id
     }
     var actionExpanded by remember { mutableStateOf(false) }
-
-    var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
-    LaunchedEffect(Unit) { apps = loadInstalledApps(context) }
 
     Scaffold(topBar = { TopBar(stringResource(R.string.rule_edit_title), onBack) }) { padding ->
         Column(
@@ -620,39 +626,25 @@ private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
                 Text("UDP")
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.rule_apps),
-                style = MaterialTheme.typography.titleSmall
-            )
-            val loaded = apps
-            if (loaded == null) {
-                Text(stringResource(R.string.apps_loading))
-            } else {
-                loaded.forEach { app ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                selectedApps = if (app.packageName in selectedApps)
-                                    selectedApps - app.packageName
-                                else selectedApps + app.packageName
-                            }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = app.packageName in selectedApps,
-                            onCheckedChange = { checked ->
-                                selectedApps = if (checked) selectedApps + app.packageName
-                                else selectedApps - app.packageName
-                            }
-                        )
-                        Column {
-                            Text(app.label)
-                            Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.rule_apps_count, selectedApps.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = { pickerOpen = true }) {
+                    Text(stringResource(R.string.app_picker_choose))
                 }
+            }
+            if (pickerOpen) {
+                AppPickerDialog(
+                    initialSelected = selectedApps,
+                    onDismiss = { pickerOpen = false },
+                    onConfirm = { picked ->
+                        selectedApps = picked
+                        pickerOpen = false
+                    }
+                )
             }
             error?.let {
                 Spacer(Modifier.height(12.dp))

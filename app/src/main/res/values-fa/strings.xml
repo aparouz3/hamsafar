@@ -61,6 +61,34 @@
     <!-- apps -->
     <string name="apps_loading">در حال بارگذاری اپ‌های نصب‌شده…</string>
 
+    <string name="action_done">تمام</string>
+    <string name="rule_apps_count">اپ‌ها (%1$d)</string>
+    <string name="app_picker_choose">انتخاب اپ‌ها</string>
+    <string name="app_picker_title">انتخاب اپ‌ها</string>
+    <string name="app_picker_selected_count">%1$d انتخاب‌شده</string>
+    <string name="app_picker_search">جستجو بر اساس نام یا پکیج</string>
+    <string name="app_picker_show_system">نمایش اپ‌های سیستمی</string>
+    <string name="app_picker_manual">نام پکیج</string>
+    <string name="app_picker_add">افزودن پکیج</string>
+    <string name="app_picker_count">%1$d نمایش · %2$d سیستمی · %3$d کاربری</string>
+    <string name="app_picker_help_body">فهرست اپ‌ها ناقص به نظر می‌رسد. از «دسترسی‌ها» بخش فهرست اپ‌ها دسترسی کامل بدهید، یا نام پکیج را دستی وارد کنید.</string>
+    <string name="error_package_invalid">نام پکیج نامعتبر است (مثل com.example.app)</string>
+
+    <string name="permissions_title">بررسی دسترسی‌ها</string>
+    <string name="permissions_intro">همه موارد اختیاری است؛ اگر رد کنید برنامه با امکانات کمتر کار می‌کند.</string>
+    <string name="permissions_vpn">رضایت VPN</string>
+    <string name="permissions_vpn_desc">اندروید پیش از شروع تونل یک‌بار رضایت شما را می‌خواهد.</string>
+    <string name="permissions_grant">اجازه دادن</string>
+    <string name="permissions_notifications">اعلان‌ها (اندروید ۱۳+)</string>
+    <string name="permissions_notifications_desc">اعلان وضعیت دائمی VPN را نمایش می‌دهد.</string>
+    <string name="permissions_applist">فهرست کامل اپ‌های نصب‌شده</string>
+    <string name="permissions_applist_desc">%1$d اپ · %2$d سیستمی · %3$d کاربری · %4$d دارای آیکون لانچر</string>
+    <string name="permissions_open_settings">تنظیمات اپ</string>
+    <string name="permissions_applist_steps">اگر فهرست ناقص است: تنظیمات اپ ← دسترسی‌ها ← اجازه خواندن فهرست اپ‌ها (نام آن در MIUI/HyperOS متفاوت است). در بعضی گوشی‌ها «حذف مجوزها در صورت بی‌استفاده بودن اپ» را هم خاموش کنید.</string>
+    <string name="permissions_battery">بهینه‌سازی باتری (اختیاری)</string>
+    <string name="permissions_battery_desc">استثنا کردن اپ باعث می‌شود تونل در پس‌زمینه زنده بماند.</string>
+    <string name="permissions_recheck">اجرای دوباره بررسی</string>
+
     <!-- settings -->
     <string name="settings_default_route">مسیر پیش‌فرض (وقتی هیچ قاعده‌ای منطبق نیست)</string>
     <string name="settings_kill_switch">کیل سوییچ (اگر پروکسی در دسترس نبود، ترافیک مسیر‌داده‌شده مسدود شود)</string>

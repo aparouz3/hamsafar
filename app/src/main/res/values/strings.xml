@@ -61,6 +61,34 @@
     <!-- apps -->
     <string name="apps_loading">Loading installed apps…</string>
 
+    <string name="action_done">Done</string>
+    <string name="rule_apps_count">Apps (%1$d)</string>
+    <string name="app_picker_choose">Choose apps</string>
+    <string name="app_picker_title">Select apps</string>
+    <string name="app_picker_selected_count">%1$d selected</string>
+    <string name="app_picker_search">Search by name or package</string>
+    <string name="app_picker_show_system">Show system apps</string>
+    <string name="app_picker_manual">Package name</string>
+    <string name="app_picker_add">Add package</string>
+    <string name="app_picker_count">%1$d shown · %2$d system · %3$d user</string>
+    <string name="app_picker_help_body">The app list looks truncated. Open Permissions → app list to grant full access, or type the package name manually.</string>
+    <string name="error_package_invalid">Invalid package name (e.g. com.example.app)</string>
+
+    <string name="permissions_title">Permissions check</string>
+    <string name="permissions_intro">Everything here is optional; the app degrades gracefully if you decline.</string>
+    <string name="permissions_vpn">VPN consent</string>
+    <string name="permissions_vpn_desc">Android needs your consent once before the tunnel can start.</string>
+    <string name="permissions_grant">Grant</string>
+    <string name="permissions_notifications">Notifications (Android 13+)</string>
+    <string name="permissions_notifications_desc">Shows the ongoing VPN status notification.</string>
+    <string name="permissions_applist">Full installed-app list</string>
+    <string name="permissions_applist_desc">%1$d apps total · %2$d system · %3$d user · %4$d with launcher</string>
+    <string name="permissions_open_settings">Open app settings</string>
+    <string name="permissions_applist_steps">If the list is incomplete: open app settings → Permissions → allow reading installed apps (name varies by OEM: MIUI/HyperOS). On some phones you must also disable “Remove permissions if app is unused”.</string>
+    <string name="permissions_battery">Battery optimisation (optional)</string>
+    <string name="permissions_battery_desc">Exempting the app keeps the tunnel alive in the background.</string>
+    <string name="permissions_recheck">Re-run checks</string>
+
     <!-- settings -->
     <string name="settings_default_route">Default route (when no rule matches)</string>
     <string name="settings_kill_switch">Kill switch (block routed traffic if proxy is unavailable)</string>

@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The rule editor must list every installed app. QUERY_ALL_PACKAGES is an
+         install-time permission on stock Android; MIUI/HyperOS adds a runtime
+         layer (com.android.permission.GET_INSTALLED_APPS) requested in-app. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
 
     <application
         android:name=".HamsafarApp"
