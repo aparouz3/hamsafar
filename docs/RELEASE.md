@@ -21,7 +21,10 @@ Repo → Settings → Secrets and variables → Actions → New repository secre
   `base64 -w0 hamsafar-release.jks`
 - `KEYSTORE_PASSWORD` — keystore password
 - `KEY_ALIAS` — `hamsafar`
-- `KEY_PASSWORD` — key password
+- `KEY_PASSWORD` — must equal `KEYSTORE_PASSWORD` for PKCS12 keystores
+  (`keytool -genkeypair` ignores `-keypass` for PKCS12 and encrypts the key with the
+  store password; a different `KEY_PASSWORD` fails with
+  `Get Key failed: Given final block not properly padded`)
 
 Never commit the keystore, its base64, or the passwords. `.gitignore` already blocks `*.jks`,
 `*.keystore`, `*.apk`.
