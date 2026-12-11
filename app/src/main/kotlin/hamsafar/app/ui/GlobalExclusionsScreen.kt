@@ -220,9 +220,10 @@ fun OverviewScreen(onBack: () -> Unit) {
                         modifier = Modifier.padding(top = 12.dp)
                     )
                 }
-                if (row.entry != null) {
-                    Text("• " + UiFormat.entrySummary(row.entry, appsLabel))
-                    if (row.entry.id in shadowed) {
+                val entry = row.entry
+                if (entry != null) {
+                    Text("• " + UiFormat.entrySummary(entry, appsLabel))
+                    if (entry.id in shadowed) {
                         Text(
                             stringResource(R.string.entry_shadowed),
                             style = MaterialTheme.typography.labelSmall,
