@@ -65,6 +65,7 @@ class UiFormatTest {
             UiFormat.entrySummary(
                 RouteEntry("e", apps = listOf("p1", "p2", "p3", "p4")),
                 { pkg -> mapOf("p1" to "Telegram", "p2" to "WhatsApp", "p3" to "X", "p4" to "Y").getValue(pkg) },
+                maxApps = 2,
                 moreLabel = { head, n -> "$head +$n" }
             )
         )
