@@ -1,79 +1,103 @@
 package hamsafar.app.data.db
 
-import hamsafar.app.data.referencedProxyIds
 import hamsafar.domain.FlowInfo
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
-import hamsafar.domain.RouteDecision
-import hamsafar.domain.RoutingRule
+import hamsafar.domain.RouteKind
+import hamsafar.domain.RuleEntry
+import hamsafar.domain.TunnelRoute
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MappersTest {
 
     @Test
-    fun ruleRoundTripDirect() {
-        val rule = RoutingRule(
-            id = "r1",
-            apps = listOf("com.a", "com.b"),
-            domains = listOf("example.com", "*.example.com"),
-            action = RouteDecision.Direct
+    fun listEncodingTrimsAndDropsBlanks() {
+        assertEquals("a\nb", encodeList(listOf(" a ", "", "b")))
+        assertEquals(listOf("a", "b"), decodeList(" a \n\n b\n"))
+        assertEquals(emptyList<String>(), decodeList("   "))
+    }
+
+    @Test
+    fun protocolsRoundTripAndIgnoreGarbage() {
+        val set = setOf(FlowInfo.Protocol.TCP, FlowInfo.Protocol.UDP)
+        assertEquals(set, decodeProtocols(encodeProtocols(set)))
+        assertEquals(setOf(FlowInfo.Protocol.TCP), decodeProtocols("tcp,bogus"))
+        assertEquals(emptySet<FlowInfo.Protocol>(), decodeProtocols(""))
+    }
+
+    @Test
+    fun routeRoundTripsThroughEntities() {
+        val route = TunnelRoute(
+            id = "p1",
+            kind = RouteKind.PROXY,
+            includes = listOf(
+                RuleEntry(
+                    id = "i1",
+                    apps = listOf("com.a"),
+                    domains = listOf("example.com"),
+                    targets = listOf("1.2.3.4:443"),
+                    ports = listOf("80"),
+                    protocols = setOf(FlowInfo.Protocol.TCP)
+                )
+            ),
+            excludes = listOf(RuleEntry(id = "e1", domains = listOf("ads.example")), RuleEntry(id = "e2")),
+            enabled = false
         )
-        val entity = rule.toEntity(position = 3)
-        assertEquals(3, entity.position)
-        assertEquals("DIRECT", entity.actionType)
-        assertEquals(rule, entity.toDomain())
+        val parts = route.toEntities(position = 3)
+        val routeRow = parts.first() as RouteEntity
+        val entries = parts.drop(1).filterIsInstance<RouteEntryEntity>()
+
+        assertEquals(3, routeRow.position)
+        assertFalse(routeRow.enabled)
+        assertEquals(2, entries.count { it.listType == LIST_EXCLUDE })
+
+        val back = routeRow.toDomain(entries)
+        assertEquals(route, back)
+        assertEquals(listOf("e1", "e2"), back.excludes.map { it.id })
+        assertEquals("1.2.3.4:443", back.includes.first().targets.first())
     }
 
     @Test
-    fun ruleRoundTripProxyWithFilters() {
-        val rule = RoutingRule(
-            id = "r2",
-            enabled = false,
-            ipCidrs = listOf("10.0.0.0/8"),
-            ports = listOf("443", "8000-8100"),
-            protocols = setOf(FlowInfo.Protocol.UDP),
-            action = RouteDecision.Proxy("p1")
-        )
-        val entity = rule.toEntity(0)
-        assertEquals("PROXY", entity.actionType)
-        assertEquals("p1", entity.actionProxyId)
-        assertEquals(rule, entity.toDomain())
+    fun entriesKeepPerListOrder() {
+        val parts = TunnelRoute(
+            "p",
+            RouteKind.DIRECT,
+            includes = listOf(RuleEntry("a"), RuleEntry("b"), RuleEntry("c"))
+        ).toEntities(0)
+        val back = (parts.first() as RouteEntity).toDomain(parts.drop(1).filterIsInstance<RouteEntryEntity>())
+        assertEquals(listOf("a", "b", "c"), back.includes.map { it.id })
     }
 
     @Test
-    fun ruleRoundTripBlock() {
-        val rule = RoutingRule(id = "r3", action = RouteDecision.Block)
-        assertEquals(rule, rule.toEntity(0).toDomain())
+    fun globalExclusionRoundTrip() {
+        val entry = RuleEntry(id = "g1", domains = listOf("lan"), apps = listOf("com.b"))
+        val entity = entry.toGlobalEntity(2)
+        assertEquals(2, entity.position)
+        assertEquals(entry, entity.toDomain())
     }
 
     @Test
-    fun multilineEncoding() {
-        assertEquals("a\nb\nc", encodeList(listOf(" a ", "b", "", " c ")))
-        assertEquals(listOf("a", "b", "c"), decodeList("a\nb\nc"))
-        assertEquals(emptyList<String>(), decodeList(""))
-        assertEquals(emptyList<String>(), decodeList("\n\n"))
+    fun unknownProtocolTokensAreDroppedNotFatal() {
+        assertTrue(decodeProtocols("UDP,x").contains(FlowInfo.Protocol.UDP))
     }
 
     @Test
     fun proxyRoundTrip() {
         val profile = ProxyProfile(
-            id = "p1", name = "box", type = ProxyType.HTTP,
-            host = "proxy.example", port = 3128, username = "u", password = "p", enabled = false
+            id = "x",
+            name = "n",
+            type = ProxyType.HTTP,
+            host = "h",
+            port = 8080,
+            username = "u",
+            password = "p",
+            enabled = false
         )
         val entity = profile.toEntity()
         assertEquals("HTTP", entity.type)
         assertEquals(profile, entity.toDomain())
-    }
-
-    @Test
-    fun referencedProxyIds() {
-        val rules = listOf(
-            RoutingRule("a", action = RouteDecision.Proxy("p1")),
-            RoutingRule("b", action = RouteDecision.Direct),
-            RoutingRule("c", action = RouteDecision.Proxy("p2")),
-            RoutingRule("d", action = RouteDecision.Proxy("p1"))
-        )
-        assertEquals(setOf("p1", "p2"), rules.referencedProxyIds())
     }
 }

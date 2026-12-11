@@ -35,6 +35,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.KILL_SWITCH] = next.killSwitch
             prefs[Keys.UDP_OVER_PROXY] = next.udpOverProxy
             prefs[Keys.DNS_MODE] = next.dnsMode.name
+            prefs[Keys.LAN_BYPASS] = next.lanBypass
         }
     }
 
@@ -46,7 +47,8 @@ class SettingsRepository(private val context: Context) {
         udpOverProxy = get(Keys.UDP_OVER_PROXY) ?: false,
         dnsMode = get(Keys.DNS_MODE)
             ?.let { runCatching { DnsMode.valueOf(it) }.getOrNull() }
-            ?: DnsMode.FAKE_IP
+            ?: DnsMode.FAKE_IP,
+        lanBypass = get(Keys.LAN_BYPASS) ?: true
     )
 
     private object Keys {
@@ -54,5 +56,6 @@ class SettingsRepository(private val context: Context) {
         val KILL_SWITCH = booleanPreferencesKey("kill_switch")
         val UDP_OVER_PROXY = booleanPreferencesKey("udp_over_proxy")
         val DNS_MODE = stringPreferencesKey("dns_mode")
+        val LAN_BYPASS = booleanPreferencesKey("lan_bypass")
     }
 }

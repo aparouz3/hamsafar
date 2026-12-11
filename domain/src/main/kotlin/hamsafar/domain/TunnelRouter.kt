@@ -71,7 +71,7 @@ class TunnelRouter(
     )
 
     private val globals: List<CompiledRuleEntry> = globalExclusions.map { CompiledRuleEntry(it) }
-    private val compiled: List<CompiledRoute> = routes.map { route ->
+    private val compiled: List<CompiledRoute> = routes.filter { it.enabled }.map { route ->
         CompiledRoute(
             route = route,
             includes = route.includes.map { CompiledRuleEntry(it) },

@@ -31,7 +31,9 @@ data class AppSettings(
     val defaultRoute: DefaultRoute = DefaultRoute.DIRECT,
     val killSwitch: Boolean = false,
     val udpOverProxy: Boolean = false,
-    val dnsMode: DnsMode = DnsMode.FAKE_IP
+    val dnsMode: DnsMode = DnsMode.FAKE_IP,
+    /** Bypass LAN/private ranges; the ranges are generated, not stored. */
+    val lanBypass: Boolean = true
 ) {
     /** Route decision applied to flows that match no rule. */
     fun defaultAction(): RouteDecision =

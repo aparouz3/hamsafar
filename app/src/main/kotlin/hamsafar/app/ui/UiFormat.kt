@@ -1,8 +1,8 @@
 package hamsafar.app.ui
 
 import hamsafar.domain.ProxyProfile
-import hamsafar.domain.RouteDecision
-import hamsafar.domain.RoutingRule
+import hamsafar.domain.RuleEntry
+import hamsafar.domain.TunnelRoute
 
 /**
  * Pure presentation helpers, kept free of Android types so they can be
@@ -11,29 +11,25 @@ import hamsafar.domain.RoutingRule
 object UiFormat {
 
     /**
-     * Display name for a rule action: proxy name when the id is known,
-     * the raw id as a fallback. Returns null for DIRECT/BLOCK so the UI
-     * can use its own (localized/untranslatable) label.
+     * Display name for a route: proxy name when known, the raw id as a
+     * fallback. Returns null for DIRECT/BLOCK so the UI can use its own
+     * (localized/untranslatable) label.
      */
-    fun proxyActionLabel(action: RouteDecision, proxies: List<ProxyProfile>): String? =
-        when (action) {
-            is RouteDecision.Proxy ->
-                proxies.firstOrNull { it.id == action.profileId }?.name ?: action.profileId
-            else -> null
-        }
+    fun proxyName(route: TunnelRoute, proxies: List<ProxyProfile>): String? =
+        proxies.firstOrNull { it.id == route.id }?.name
 
     /**
-     * Compact one-line summary of a rule's conditions, in match-priority
-     * order. [appsLabel] renders the app-count suffix so the caller can
-     * localize it ("3 apps" / "۳ اپ").
+     * Compact one-line summary of an entry's conditions. [appsLabel] renders
+     * the app-count suffix so the caller can localize it ("3 apps" / "۳ اپ").
      */
-    fun ruleSummary(rule: RoutingRule, appsLabel: (Int) -> String): String {
+    fun entrySummary(entry: RuleEntry, appsLabel: (Int) -> String): String {
+        if (entry.isCatchAll) return "*"
         val parts = mutableListOf<String>()
-        if (rule.domains.isNotEmpty()) parts += rule.domains.joinToString(", ")
-        if (rule.ipCidrs.isNotEmpty()) parts += rule.ipCidrs.joinToString(", ")
-        if (rule.ports.isNotEmpty()) parts += ":" + rule.ports.joinToString(",")
-        if (rule.protocols.isNotEmpty()) parts += rule.protocols.joinToString("+") { it.name }
-        if (rule.apps.isNotEmpty()) parts += appsLabel(rule.apps.size)
+        if (entry.domains.isNotEmpty()) parts += entry.domains.joinToString(", ")
+        if (entry.targets.isNotEmpty()) parts += entry.targets.joinToString(", ")
+        if (entry.ports.isNotEmpty()) parts += entry.ports.joinToString(",", prefix = ":")
+        if (entry.protocols.isNotEmpty()) parts += entry.protocols.joinToString("+") { it.name }
+        if (entry.apps.isNotEmpty()) parts += appsLabel(entry.apps.size)
         return parts.joinToString(" · ")
     }
 }

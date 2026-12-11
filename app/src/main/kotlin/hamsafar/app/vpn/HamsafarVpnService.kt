@@ -101,19 +101,35 @@ class HamsafarVpnService : VpnService() {
         val app = applicationContext as hamsafar.app.HamsafarApp
         val container = app.container
 
-        val fd = Builder()
+        // Apps excluded from the whole tunnel never enter the TUN at all:
+        // cheaper than routing them, and required for the app to keep working
+        // while its own traffic must bypass the tunnel.
+        val excludedApps = runCatching {
+            kotlinx.coroutines.runBlocking {
+                container.globalExclusions.current()
+                    .filter { it.enabled && it.isAppOnly }
+                    .flatMap { it.apps }
+                    .toSet()
+            }
+        }.getOrDefault(emptySet())
+
+        val builder = Builder()
             .setSession("Hamsafar")
             .setMtu(TunnelEngine.MTU)
             .addAddress(TUN_ADDRESS, 32)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(FAKE_DNS_ADDRESS)
             .addDisallowedApplication(packageName)
+        excludedApps.forEach { pkg ->
+            runCatching { builder.addDisallowedApplication(pkg) }
+        }
+        val fd = builder
             .setBlocking(true)
             .establish() ?: throw IllegalStateException("VpnService.Builder.establish() returned null (permission?)")
 
         tunFd = fd
 
-        val source = RoutingSnapshotSource(container.rules, container.proxies, container.settings)
+        val source = RoutingSnapshotSource(container.routes, container.proxies, container.globalExclusions, container.settings)
         scope.launch {
             source.observe().collect { snap ->
                 currentSnapshot = snap

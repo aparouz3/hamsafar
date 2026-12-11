@@ -1,5 +1,8 @@
 package hamsafar.app.ui
 
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,26 +11,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,21 +49,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import hamsafar.app.HamsafarApp
 import hamsafar.app.R
-import hamsafar.app.data.referencedProxyIds
+import hamsafar.app.vpn.HamsafarVpnService
 import hamsafar.app.vpn.VpnStatus
 import hamsafar.domain.AppSettings
 import hamsafar.domain.DefaultRoute
 import hamsafar.domain.DnsMode
-import hamsafar.domain.FlowInfo
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
-import hamsafar.domain.RouteDecision
-import hamsafar.domain.RoutingRule
-import hamsafar.domain.RuleValidator
+import hamsafar.domain.TunnelRoute
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -74,10 +68,11 @@ import java.util.UUID
 
 private sealed interface Screen {
     data object Home : Screen
-    data object Proxies : Screen
+    data object Routes : Screen
+    data class RouteDetail(val routeId: String) : Screen
     data class ProxyEdit(val profile: ProxyProfile?) : Screen
-    data object Rules : Screen
-    data class RuleEdit(val rule: RoutingRule?) : Screen
+    data object Global : Screen
+    data object Overview : Screen
     data object Settings : Screen
     data object Permissions : Screen
 }
@@ -85,46 +80,71 @@ private sealed interface Screen {
 @Composable
 fun HamsafarRoot(onToggleVpn: () -> Unit) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    val context = LocalContext.current
+    val reconnect: () -> Unit = { restartTunnelIfRunning(context) }
+
     when (val s = screen) {
         Screen.Home -> HomeScreen(
-            onProxies = { screen = Screen.Proxies },
-            onRules = { screen = Screen.Rules },
+            onRoutes = { screen = Screen.Routes },
+            onGlobal = { screen = Screen.Global },
+            onOverview = { screen = Screen.Overview },
             onSettings = { screen = Screen.Settings },
             onPermissions = { screen = Screen.Permissions },
             onToggleVpn = onToggleVpn
         )
 
-        Screen.Proxies -> ProxiesScreen(
+        Screen.Routes -> RoutesScreen(
             onBack = { screen = Screen.Home },
-            onEdit = { screen = Screen.ProxyEdit(it) }
+            onEditRoute = { screen = Screen.RouteDetail(it) },
+            onAddProxy = { screen = Screen.ProxyEdit(null) }
+        )
+
+        is Screen.RouteDetail -> RouteDetailScreen(
+            routeId = s.routeId,
+            onBack = { screen = Screen.Routes },
+            onEditProxy = { screen = Screen.ProxyEdit(it) }
         )
 
         is Screen.ProxyEdit -> ProxyEditScreen(
             initial = s.profile,
-            onBack = { screen = Screen.Proxies }
+            onBack = {
+                screen = if (s.profile == null) Screen.Routes else Screen.RouteDetail(s.profile.id)
+            }
         )
 
-        Screen.Rules -> RulesScreen(
+        Screen.Global -> GlobalExclusionsScreen(
             onBack = { screen = Screen.Home },
-            onEdit = { screen = Screen.RuleEdit(it) }
+            onReconnect = reconnect
         )
 
-        is Screen.RuleEdit -> RuleEditScreen(
-            initial = s.rule,
-            onBack = { screen = Screen.Rules }
-        )
+        Screen.Overview -> OverviewScreen(onBack = { screen = Screen.Home })
 
         Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
         Screen.Permissions -> PermissionsScreen(onBack = { screen = Screen.Home })
     }
 }
 
+/**
+ * App exclusions are applied when the tunnel is built, so a running tunnel
+ * must be rebuilt. Stop then start; the short delay lets the service tear
+ * down the old descriptor before the new consent-free start.
+ */
+private fun restartTunnelIfRunning(context: Context) {
+    val status = VpnStatus.snapshot.value
+    if (status.state != VpnStatus.State.RUNNING && status.state != VpnStatus.State.STARTING) return
+    context.startService(HamsafarVpnService.stopIntent(context))
+    Handler(Looper.getMainLooper()).postDelayed({
+        runCatching { context.startService(HamsafarVpnService.startIntent(context)) }
+    }, 900)
+}
+
 // -------------------------------------------------------------------- home
 
 @Composable
 private fun HomeScreen(
-    onProxies: () -> Unit,
-    onRules: () -> Unit,
+    onRoutes: () -> Unit,
+    onGlobal: () -> Unit,
+    onOverview: () -> Unit,
     onSettings: () -> Unit,
     onPermissions: () -> Unit,
     onToggleVpn: () -> Unit
@@ -140,23 +160,13 @@ private fun HomeScreen(
     val isRunning = status.state == VpnStatus.State.RUNNING || status.state == VpnStatus.State.STARTING
 
     Scaffold(
-        topBar = { TopBar(stringResource(R.string.app_name)) },
-        floatingActionButton = {
-            FloatingActionButton(onClick = onToggleVpn) {
-                Icon(
-                    if (isRunning) Icons.Filled.Close
-                    else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(
-                        if (isRunning) R.string.vpn_disconnect else R.string.vpn_connect
-                    )
-                )
-            }
-        }
+        topBar = { HamsafarTopBar(stringResource(R.string.app_name)) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -184,12 +194,16 @@ private fun HomeScreen(
                 )
             }
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = onProxies, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.nav_proxies))
+            OutlinedButton(onClick = onRoutes, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.proxies_title))
             }
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onRules, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.nav_rules))
+            OutlinedButton(onClick = onGlobal, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.global_title))
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onOverview, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.overview_title))
             }
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) {
@@ -199,13 +213,14 @@ private fun HomeScreen(
             OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.permissions_title))
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(title: String, onBack: (() -> Unit)? = null) {
+internal fun HamsafarTopBar(title: String, onBack: (() -> Unit)? = null) {
     TopAppBar(
         title = { Text(title) },
         navigationIcon = {
@@ -221,105 +236,7 @@ private fun TopBar(title: String, onBack: (() -> Unit)? = null) {
     )
 }
 
-// ------------------------------------------------------------------ proxies
-
-@Composable
-private fun ProxiesScreen(onBack: () -> Unit, onEdit: (ProxyProfile?) -> Unit) {
-    val context = LocalContext.current
-    val container = (context.applicationContext as HamsafarApp).container
-    val proxies by container.proxies.observe().collectAsState(initial = emptyList())
-    val rules by container.rules.observe().collectAsState(initial = emptyList())
-    val scope = rememberCoroutineScope()
-    val referenced = rules.referencedProxyIds()
-    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
-
-    Scaffold(
-        topBar = { TopBar(stringResource(R.string.nav_proxies), onBack) },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEdit(null) }) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.proxy_add))
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-        ) {
-            if (proxies.isEmpty()) {
-                Text(
-                    stringResource(R.string.proxy_empty),
-                    modifier = Modifier.padding(top = 24.dp)
-                )
-            } else {
-                LazyColumn {
-                    items(proxies, key = { it.id }) { profile ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onEdit(profile) }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(profile.name, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "${profile.type.name} ${profile.host}:${profile.port}" +
-                                        if (profile.username != null)
-                                            " · ${profile.username}" else "",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            Switch(
-                                checked = profile.enabled,
-                                onCheckedChange = { enabled ->
-                                    scope.launch { container.proxies.upsert(profile.copy(enabled = enabled)) }
-                                }
-                            )
-                            IconButton(onClick = { pendingDeleteId = profile.id }) {
-                                Icon(
-                                    Icons.Filled.Delete,
-                                    contentDescription = stringResource(R.string.proxy_delete)
-                                )
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-            }
-        }
-    }
-
-    pendingDeleteId?.let { id ->
-        val inUse = id in referenced
-        AlertDialog(
-            onDismissRequest = { pendingDeleteId = null },
-            title = { Text(stringResource(R.string.proxy_delete_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        if (inUse) R.string.proxy_delete_in_use else R.string.proxy_delete_confirm
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !inUse,
-                    onClick = {
-                        scope.launch { container.proxies.delete(id) }
-                        pendingDeleteId = null
-                    }
-                ) { Text(stringResource(R.string.action_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteId = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-}
+// ------------------------------------------------------------ proxy editing
 
 @Composable
 private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
@@ -338,7 +255,7 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
     val errHostRequired = stringResource(R.string.error_host_required)
     val errPortInvalid = stringResource(R.string.error_port_invalid)
 
-    Scaffold(topBar = { TopBar(stringResource(R.string.proxy_edit_title), onBack) }) { padding ->
+    Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.proxy_edit_title), onBack) }) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -379,7 +296,7 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                 value = password,
                 onValueChange = { password = it },
                 label = { Text(stringResource(R.string.proxy_password_optional)) },
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -408,6 +325,11 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                             ).sanitized()
                             scope.launch {
                                 container.proxies.upsert(profile)
+                                // A new proxy needs its own (empty) route so it
+                                // shows up in the priority list and can carry rules.
+                                if (initial == null) {
+                                    container.routes.upsert(TunnelRoute(profile.id, hamsafar.domain.RouteKind.PROXY))
+                                }
                                 onBack()
                             }
                         }
@@ -416,6 +338,35 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text(stringResource(R.string.action_save)) }
             Spacer(Modifier.height(16.dp))
+            if (initial != null) {
+                var confirmDelete by remember { mutableStateOf(false) }
+                OutlinedButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(stringResource(R.string.route_delete_proxy)) }
+                if (confirmDelete) {
+                    AlertDialog(
+                        onDismissRequest = { confirmDelete = false },
+                        title = { Text(stringResource(R.string.proxy_delete_title)) },
+                        text = { Text(stringResource(R.string.proxy_delete_route_in_use)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    container.routes.delete(initial.id)
+                                    container.proxies.delete(initial.id)
+                                    onBack()
+                                }
+                            }) { Text(stringResource(R.string.action_delete)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmDelete = false }) {
+                                Text(stringResource(R.string.action_cancel))
+                            }
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -431,274 +382,6 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
     )
 }
 
-// -------------------------------------------------------------------- rules
-
-@Composable
-private fun RulesScreen(onBack: () -> Unit, onEdit: (RoutingRule?) -> Unit) {
-    val context = LocalContext.current
-    val container = (context.applicationContext as HamsafarApp).container
-    val rules by container.rules.observe().collectAsState(initial = emptyList())
-    val proxies by container.proxies.observe().collectAsState(initial = emptyList())
-    val scope = rememberCoroutineScope()
-
-    fun actionLabel(action: RouteDecision, proxies: List<ProxyProfile>): String = when (action) {
-        RouteDecision.Direct -> "DIRECT"
-        RouteDecision.Block -> "BLOCK"
-        is RouteDecision.Proxy ->
-            UiFormat.proxyActionLabel(action, proxies) ?: action.profileId
-    }
-
-    Scaffold(
-        topBar = { TopBar(stringResource(R.string.nav_rules), onBack) },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEdit(null) }) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.rule_add))
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-        ) {
-            if (rules.isEmpty()) {
-                Text(
-                    stringResource(R.string.rule_empty),
-                    modifier = Modifier.padding(top = 24.dp)
-                )
-            } else {
-                LazyColumn {
-                    items(rules, key = { it.id }) { rule ->
-                        val appsText = if (rule.apps.isEmpty()) ""
-                        else stringResource(R.string.rule_app_count, rule.apps.size)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onEdit(rule) }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(actionLabel(rule.action, proxies), style = MaterialTheme.typography.titleMedium)
-                                val cond = UiFormat.ruleSummary(rule) { appsText }
-                                if (cond.isNotEmpty()) {
-                                    Text(cond, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            Switch(
-                                checked = rule.enabled,
-                                onCheckedChange = { enabled ->
-                                    scope.launch {
-                                        container.rules.upsert(rule.copy(enabled = enabled))
-                                    }
-                                }
-                            )
-                        }
-                        HorizontalDivider()
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
-    val context = LocalContext.current
-    val container = (context.applicationContext as HamsafarApp).container
-    val scope = rememberCoroutineScope()
-    val proxies by container.proxies.observe().collectAsState(initial = emptyList())
-    var error by remember { mutableStateOf<String?>(null) }
-    val errChooseProxy = stringResource(R.string.error_choose_proxy)
-
-    var domainsText by remember { mutableStateOf(initial?.domains?.joinToString("\n") ?: "") }
-    var cidrsText by remember { mutableStateOf(initial?.ipCidrs?.joinToString("\n") ?: "") }
-    var portsText by remember { mutableStateOf(initial?.ports?.joinToString(",") ?: "") }
-    var selectedApps by remember { mutableStateOf(initial?.apps?.toSet() ?: emptySet()) }
-    var pickerOpen by remember { mutableStateOf(false) }
-    var tcp by remember { mutableStateOf(initial?.protocols?.contains(FlowInfo.Protocol.TCP) ?: false) }
-    var udp by remember { mutableStateOf(initial?.protocols?.contains(FlowInfo.Protocol.UDP) ?: false) }
-
-    // action: -1 DIRECT, -2 BLOCK, >=0 proxy index
-    var actionKind by remember {
-        mutableStateOf(
-            when (initial?.action) {
-                is RouteDecision.Proxy -> 0
-                RouteDecision.Block -> -2
-                else -> -1
-            }
-        )
-    }
-    var selectedProxyId by remember {
-        mutableStateOf(
-            (initial?.action as? RouteDecision.Proxy)?.profileId
-                ?: proxies.firstOrNull()?.id
-        )
-    }
-    LaunchedEffect(proxies) {
-        if (selectedProxyId == null) selectedProxyId = proxies.firstOrNull()?.id
-    }
-    var actionExpanded by remember { mutableStateOf(false) }
-
-    Scaffold(topBar = { TopBar(stringResource(R.string.rule_edit_title), onBack) }) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-        ) {
-            // action
-            Text(stringResource(R.string.rule_action), style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(8.dp))
-            Box {
-                val label = when {
-                    actionKind == -1 -> "DIRECT"
-                    actionKind == -2 -> "BLOCK"
-                    else -> proxies.firstOrNull { it.id == selectedProxyId }?.name
-                        ?: stringResource(R.string.proxy_none)
-                }
-                OutlinedButton(onClick = { actionExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(label)
-                }
-                DropdownMenu(expanded = actionExpanded, onDismissRequest = { actionExpanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text("DIRECT") },
-                        onClick = { actionKind = -1; actionExpanded = false }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("BLOCK") },
-                        onClick = { actionKind = -2; actionExpanded = false }
-                    )
-                    proxies.forEach { p ->
-                        DropdownMenuItem(
-                            text = { Text(p.name) },
-                            onClick = {
-                                actionKind = 0
-                                selectedProxyId = p.id
-                                actionExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-            if (actionKind == 0 && proxies.isEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.rule_no_proxies), color = MaterialTheme.colorScheme.error)
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(stringResource(R.string.rule_domains_hint), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(
-                value = domainsText,
-                onValueChange = { domainsText = it },
-                label = { Text(stringResource(R.string.rule_domains)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 72.dp)
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.rule_cidrs_hint), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(
-                value = cidrsText,
-                onValueChange = { cidrsText = it },
-                label = { Text(stringResource(R.string.rule_ip_cidrs)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 72.dp)
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = portsText,
-                onValueChange = { portsText = it },
-                label = { Text(stringResource(R.string.rule_ports)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = tcp, onCheckedChange = { tcp = it })
-                Text("TCP")
-                Spacer(Modifier.width(16.dp))
-                Checkbox(checked = udp, onCheckedChange = { udp = it })
-                Text("UDP")
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.rule_apps_count, selectedApps.size),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(onClick = { pickerOpen = true }) {
-                    Text(stringResource(R.string.app_picker_choose))
-                }
-            }
-            if (pickerOpen) {
-                AppPickerDialog(
-                    initialSelected = selectedApps,
-                    onDismiss = { pickerOpen = false },
-                    onConfirm = { picked ->
-                        selectedApps = picked
-                        pickerOpen = false
-                    }
-                )
-            }
-            error?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(it, color = MaterialTheme.colorScheme.error)
-            }
-            Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = {
-                    val action: RouteDecision = when (actionKind) {
-                        -1 -> RouteDecision.Direct
-                        -2 -> RouteDecision.Block
-                        else -> {
-                            val pid = selectedProxyId
-                            if (pid == null) {
-                                error = errChooseProxy
-                                return@Button
-                            }
-                            RouteDecision.Proxy(pid)
-                        }
-                    }
-                    val protocols = buildSet {
-                        if (tcp) add(FlowInfo.Protocol.TCP)
-                        if (udp) add(FlowInfo.Protocol.UDP)
-                    }
-                    val rule = RoutingRule(
-                        id = initial?.id ?: UUID.randomUUID().toString(),
-                        enabled = initial?.enabled ?: true,
-                        apps = selectedApps.toList().sorted(),
-                        domains = domainsText.lines().map { it.trim() }.filter { it.isNotEmpty() },
-                        ipCidrs = cidrsText.lines().map { it.trim() }.filter { it.isNotEmpty() },
-                        ports = portsText.split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                        protocols = protocols,
-                        action = action
-                    )
-                    val issues = RuleValidator.validate(
-                        listOf(rule),
-                        proxies.map { it.id }.toSet()
-                    )
-                    if (issues.isNotEmpty()) {
-                        error = issues.joinToString("\n") { "${it.field}: ${it.message}" }
-                    } else {
-                        scope.launch {
-                            container.rules.upsert(rule)
-                            onBack()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.action_save)) }
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
 // ----------------------------------------------------------------- settings
 
 @Composable
@@ -708,7 +391,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
 
-    Scaffold(topBar = { TopBar(stringResource(R.string.nav_settings), onBack) }) { padding ->
+    Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.nav_settings), onBack) }) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -746,6 +429,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     scope.launch { container.settings.update { it.copy(udpOverProxy = v) } }
                 }
             )
+            SwitchRow(
+                label = stringResource(R.string.settings_lan_bypass),
+                checked = settings.lanBypass,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(lanBypass = v) } }
+                }
+            )
             Spacer(Modifier.height(20.dp))
             Text(stringResource(R.string.settings_dns_mode), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
@@ -767,6 +457,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 stringResource(R.string.settings_about),
                 style = MaterialTheme.typography.bodySmall
             )
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

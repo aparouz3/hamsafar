@@ -50,7 +50,8 @@ data class TunnelRoute(
     val id: String,
     val kind: RouteKind,
     val includes: List<RuleEntry> = emptyList(),
-    val excludes: List<RuleEntry> = emptyList()
+    val excludes: List<RuleEntry> = emptyList(),
+    val enabled: Boolean = true
 ) {
     val isPseudo: Boolean get() = kind != RouteKind.PROXY
 }

@@ -2,10 +2,13 @@ package hamsafar.app.vpn
 
 import hamsafar.domain.AppSettings
 import hamsafar.domain.FlowInfo
+import hamsafar.domain.LanBypass
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.RouteDecision
-import hamsafar.domain.RoutingRule
-import hamsafar.domain.RuleEngine
+import hamsafar.domain.RouteExplanation
+import hamsafar.domain.RuleEntry
+import hamsafar.domain.TunnelRoute
+import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -14,21 +17,28 @@ import kotlinx.coroutines.flow.flowOn
 
 /**
  * Immutable snapshot of everything the data plane needs to route a flow.
- * Rebuilt whenever rules, proxies or settings change in the repositories;
- * the service keeps the latest one in an `@Volatile` field.
+ * Rebuilt whenever routes, proxies, exclusions or settings change; the
+ * service keeps the latest one in an `@Volatile` field.
  */
 class RoutingSnapshot(
-    val rules: List<RoutingRule>,
+    val routes: List<TunnelRoute>,
     val proxies: Map<String, ProxyProfile>,
+    val globalExclusions: List<RuleEntry>,
     val settings: AppSettings
 ) {
-    fun engine(): RuleEngine = RuleEngine(rules, settings.defaultAction())
+    private val router = TunnelRouter(
+        routes,
+        globalExclusions + if (settings.lanBypass) LanBypass.entries() else emptyList(),
+        settings.defaultAction()
+    )
+
+    fun router(): TunnelRouter = router
 
     fun proxy(id: String): ProxyProfile? = proxies[id]?.takeIf { it.enabled }
 
     /** Routes one flow. [domain] is the fake-DNS name when dst is in the pool. */
     fun route(flow: FlowInfo): RouteDecision {
-        val decision = engine().route(flow)
+        val decision = router.route(flow)
         if (decision is RouteDecision.Proxy) {
             val profile = proxies[decision.profileId]
             if (profile == null || !profile.enabled) {
@@ -38,26 +48,36 @@ class RoutingSnapshot(
         return decision
     }
 
+    /** Same routing decision plus the route/entry that produced it, for logs. */
+    fun explain(flow: FlowInfo): RouteExplanation = router.explain(flow)
+
     companion object {
         fun empty(settings: AppSettings = AppSettings()): RoutingSnapshot =
-            RoutingSnapshot(emptyList(), emptyMap(), settings)
+            RoutingSnapshot(emptyList(), emptyMap(), emptyList(), settings)
     }
 }
 
 /**
  * Bridges the Room/DataStore repositories to [RoutingSnapshot]. Subscribes
- * to all three flows and emits a new snapshot on any change.
+ * to all flows and emits a new snapshot on any change.
  */
 class RoutingSnapshotSource(
-    private val rules: hamsafar.app.data.RuleRepository,
+    private val routes: hamsafar.app.data.RouteRepository,
     private val proxies: hamsafar.app.data.ProxyRepository,
+    private val globals: hamsafar.app.data.GlobalExclusionRepository,
     private val settingsRepo: hamsafar.app.data.SettingsRepository
 ) {
     fun observe(): Flow<RoutingSnapshot> =
-        combine(rules.observe(), proxies.observe(), settingsRepo.settings) { ruleList, proxyList, settings ->
+        combine(
+            routes.observe(),
+            proxies.observe(),
+            globals.observe(),
+            settingsRepo.settings
+        ) { routeList, proxyList, globalList, settings ->
             RoutingSnapshot(
-                rules = ruleList,
+                routes = routeList,
                 proxies = proxyList.associateBy { it.id },
+                globalExclusions = globalList,
                 settings = settings
             )
         }

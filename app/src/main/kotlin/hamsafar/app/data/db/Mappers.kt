@@ -3,12 +3,14 @@ package hamsafar.app.data.db
 import hamsafar.domain.FlowInfo
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
-import hamsafar.domain.RouteDecision
-import hamsafar.domain.RoutingRule
+import hamsafar.domain.RouteKind
+import hamsafar.domain.RuleEntry
+import hamsafar.domain.TunnelRoute
 
 // ---- list encoding ----------------------------------------------------------
 
 private const val SEP = "\n"
+private const val PROTO_SEP = ","
 
 internal fun encodeList(items: List<String>): String =
     items.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(SEP)
@@ -16,48 +18,85 @@ internal fun encodeList(items: List<String>): String =
 internal fun decodeList(raw: String): List<String> =
     if (raw.isBlank()) emptyList() else raw.split(SEP).map { it.trim() }.filter { it.isNotEmpty() }
 
-// ---- rules ------------------------------------------------------------------
+internal fun encodeProtocols(set: Set<FlowInfo.Protocol>): String =
+    set.joinToString(PROTO_SEP) { it.name }
 
-private const val ACTION_DIRECT = "DIRECT"
-private const val ACTION_BLOCK = "BLOCK"
-private const val ACTION_PROXY = "PROXY"
+internal fun decodeProtocols(raw: String): Set<FlowInfo.Protocol> =
+    if (raw.isBlank()) emptySet()
+    else raw.split(PROTO_SEP)
+        .mapNotNull { runCatching { FlowInfo.Protocol.valueOf(it.trim().uppercase()) }.getOrNull() }
+        .toSet()
 
-fun RuleEntity.toDomain(): RoutingRule = RoutingRule(
+// ---- routes -----------------------------------------------------------------
+
+internal const val LIST_INCLUDE = "INCLUDE"
+internal const val LIST_EXCLUDE = "EXCLUDE"
+
+fun RouteEntity.toDomain(entries: List<RouteEntryEntity>): TunnelRoute {
+    fun typed(type: String) = entries
+        .filter { it.listType == type }
+        .sortedBy { it.position }
+        .map { it.toDomain() }
+    return TunnelRoute(
+        id = id,
+        kind = RouteKind.valueOf(kind.uppercase()),
+        includes = typed(LIST_INCLUDE),
+        excludes = typed(LIST_EXCLUDE),
+        enabled = enabled
+    )
+}
+
+fun RouteEntryEntity.toDomain(): RuleEntry = RuleEntry(
     id = id,
     enabled = enabled,
     apps = decodeList(apps),
     domains = decodeList(domains),
-    ipCidrs = decodeList(ipCidrs),
+    targets = decodeList(targets),
     ports = decodeList(ports),
-    protocols = decodeList(protocols)
-        .mapNotNull { runCatching { FlowInfo.Protocol.valueOf(it.uppercase()) }.getOrNull() }
-        .toSet(),
-    action = when (actionType) {
-        ACTION_PROXY -> RouteDecision.Proxy(requireNotNull(actionProxyId) { "proxy rule $id has no proxy id" })
-        ACTION_BLOCK -> RouteDecision.Block
-        else -> RouteDecision.Direct
-    }
+    protocols = decodeProtocols(protocols)
 )
 
-fun RoutingRule.toEntity(position: Int): RuleEntity {
-    val (type, proxyId) = when (val a = action) {
-        RouteDecision.Direct -> ACTION_DIRECT to null
-        RouteDecision.Block -> ACTION_BLOCK to null
-        is RouteDecision.Proxy -> ACTION_PROXY to a.profileId
+fun TunnelRoute.toEntities(position: Int): List<Any> {
+    fun rows(listType: String, list: List<RuleEntry>) = list.mapIndexed { index, entry ->
+        RouteEntryEntity(
+            id = entry.id,
+            routeId = id,
+            listType = listType,
+            enabled = entry.enabled,
+            position = index,
+            apps = encodeList(entry.apps),
+            domains = encodeList(entry.domains),
+            targets = encodeList(entry.targets),
+            ports = encodeList(entry.ports),
+            protocols = encodeProtocols(entry.protocols)
+        )
     }
-    return RuleEntity(
-        id = id,
-        enabled = enabled,
-        apps = encodeList(apps),
-        domains = encodeList(domains),
-        ipCidrs = encodeList(ipCidrs),
-        ports = encodeList(ports),
-        protocols = protocols.joinToString(SEP) { it.name },
-        actionType = type,
-        actionProxyId = proxyId,
-        position = position
-    )
+    val route = RouteEntity(id = id, kind = kind.name, position = position, enabled = enabled)
+    return listOf(route) + rows(LIST_INCLUDE, includes) + rows(LIST_EXCLUDE, excludes)
 }
+
+// ---- global exclusions ------------------------------------------------------
+
+fun GlobalExclusionEntity.toDomain(): RuleEntry = RuleEntry(
+    id = id,
+    enabled = enabled,
+    apps = decodeList(apps),
+    domains = decodeList(domains),
+    targets = decodeList(targets),
+    ports = decodeList(ports),
+    protocols = decodeProtocols(protocols)
+)
+
+fun RuleEntry.toGlobalEntity(position: Int): GlobalExclusionEntity = GlobalExclusionEntity(
+    id = id,
+    enabled = enabled,
+    position = position,
+    apps = encodeList(apps),
+    domains = encodeList(domains),
+    targets = encodeList(targets),
+    ports = encodeList(ports),
+    protocols = encodeProtocols(protocols)
+)
 
 // ---- proxies ----------------------------------------------------------------
 

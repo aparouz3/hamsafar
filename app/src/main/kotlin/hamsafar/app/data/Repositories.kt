@@ -1,36 +1,79 @@
 package hamsafar.app.data
 
+import hamsafar.app.data.db.GlobalExclusionDao
 import hamsafar.app.data.db.ProxyDao
-import hamsafar.app.data.db.RuleDao
+import hamsafar.app.data.db.RouteDao
 import hamsafar.app.data.db.toDomain
+import hamsafar.app.data.db.toEntities
 import hamsafar.app.data.db.toEntity
+import hamsafar.app.data.db.toGlobalEntity
 import hamsafar.domain.ProxyProfile
-import hamsafar.domain.RouteDecision
-import hamsafar.domain.RoutingRule
+import hamsafar.domain.RuleEntry
+import hamsafar.domain.TunnelRoute
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
-/** Rules as the data plane sees them: ordered, entity-free. */
-class RuleRepository(private val dao: RuleDao) {
+/** Routes in priority order, each with its include/exclude entries. */
+class RouteRepository(private val dao: RouteDao) {
 
-    fun observe(): Flow<List<RoutingRule>> = dao.observe().map { list -> list.map { it.toDomain() } }
+    fun observe(): Flow<List<TunnelRoute>> =
+        combine(dao.observeRoutes(), dao.observeEntries()) { routes, entries ->
+            routes.sortedBy { it.position }.map { it.toDomain(entries) }
+        }
 
-    suspend fun current(): List<RoutingRule> = dao.all().map { it.toDomain() }
-
-    suspend fun upsert(rule: RoutingRule) {
-        // append at the end unless the id already exists
-        val existing = dao.all()
-        val position = existing.firstOrNull { it.id == rule.id }?.position ?: existing.size
-        dao.upsert(rule.toEntity(position))
+    suspend fun current(): List<TunnelRoute> {
+        val entries = dao.allEntries()
+        return dao.allRoutes().sortedBy { it.position }.map { it.toDomain(entries) }
     }
 
+    /** Appends the route at the end of the priority list (or keeps its slot). */
+    suspend fun upsert(route: TunnelRoute) {
+        val routes = dao.allRoutes()
+        val position = routes.firstOrNull { it.id == route.id }?.position ?: routes.size
+        val parts = route.toEntities(position)
+        @Suppress("UNCHECKED_CAST")
+        dao.upsertRoute(parts.first() as hamsafar.app.data.db.RouteEntity)
+        dao.deleteEntriesFor(route.id)
+        @Suppress("UNCHECKED_CAST")
+        dao.upsertEntries(parts.drop(1) as List<hamsafar.app.data.db.RouteEntryEntity>)
+    }
+
+    /** Persists a reordered list; array index becomes the priority. */
+    suspend fun replaceAll(routes: List<TunnelRoute>) {
+        val routeRows = ArrayList<hamsafar.app.data.db.RouteEntity>()
+        val entryRows = ArrayList<hamsafar.app.data.db.RouteEntryEntity>()
+        routes.forEachIndexed { index, route ->
+            val parts = route.toEntities(index)
+            routeRows += parts.first() as hamsafar.app.data.db.RouteEntity
+            parts.drop(1).forEach { entryRows += it as hamsafar.app.data.db.RouteEntryEntity }
+        }
+        dao.replaceAll(routeRows, entryRows)
+    }
+
+    suspend fun delete(id: String) {
+        dao.deleteEntriesFor(id)
+        dao.deleteRoute(id)
+    }
+
+    suspend fun setEnabled(id: String, enabled: Boolean) = dao.setRouteEnabled(id, enabled)
+}
+
+/** Global exclusions: matching traffic never enters the tunnel logic. */
+class GlobalExclusionRepository(private val dao: GlobalExclusionDao) {
+
+    fun observe(): Flow<List<RuleEntry>> =
+        dao.observe().map { list ->
+            list.sortedBy { it.position }.map { it.toDomain() }
+        }
+
+    suspend fun current(): List<RuleEntry> =
+        dao.all().sortedBy { it.position }.map { it.toDomain() }
+
+    suspend fun replaceAll(entries: List<RuleEntry>) =
+        dao.replaceAll(entries.mapIndexed { index, entry -> entry.toGlobalEntity(index) })
+
     suspend fun delete(id: String) = dao.delete(id)
-
-    suspend fun setEnabled(id: String, enabled: Boolean) = dao.setEnabled(id, enabled)
-
-    /** Persists an ordered list; array index becomes the position. */
-    suspend fun replaceAll(rules: List<RoutingRule>) =
-        dao.replaceAll(rules.mapIndexed { index, rule -> rule.toEntity(index) })
 }
 
 class ProxyRepository(private val dao: ProxyDao) {
@@ -45,7 +88,3 @@ class ProxyRepository(private val dao: ProxyDao) {
 
     suspend fun hasEnabledProxy(): Boolean = dao.enabledCount() > 0
 }
-
-/** Proxy ids referenced by PROXY rules; used to block deleting a proxy in use. */
-fun List<RoutingRule>.referencedProxyIds(): Set<String> =
-    mapNotNull { (it.action as? RouteDecision.Proxy)?.profileId }.toSet()

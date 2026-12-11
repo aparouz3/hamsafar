@@ -1,8 +1,9 @@
 package hamsafar.app
 
 import android.content.Context
+import hamsafar.app.data.GlobalExclusionRepository
 import hamsafar.app.data.ProxyRepository
-import hamsafar.app.data.RuleRepository
+import hamsafar.app.data.RouteRepository
 import hamsafar.app.data.SettingsRepository
 import hamsafar.app.data.db.HamsafarDatabase
 
@@ -14,7 +15,9 @@ class AppContainer(context: Context) {
 
     val database: HamsafarDatabase = HamsafarDatabase.build(context)
 
-    val rules: RuleRepository = RuleRepository(database.ruleDao())
+    val routes: RouteRepository = RouteRepository(database.routeDao())
+
+    val globalExclusions: GlobalExclusionRepository = GlobalExclusionRepository(database.globalExclusionDao())
 
     val proxies: ProxyRepository = ProxyRepository(database.proxyDao())
 
