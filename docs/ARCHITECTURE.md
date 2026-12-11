@@ -135,3 +135,71 @@ If the adapted stack fails real-device checks (to be verified by the user, check
 the fallback order is: (1) extend the stack (window scaling, retransmission timers),
 (2) gVisor-netstack Kotlin bindings — rejected today for build complexity, (3) sing-box libbox
 restricted to socks/http outbounds — GPL, last resort, requires explicit approval.
+
+
+## 7. Routing model (v0.3) — proxies own their rules
+
+The v0.2 model had a separate rule list with an action per rule. Device testing showed the
+model was backwards: rules belong to a proxy. v0.3 replaces it.
+
+### Data model
+
+- `TunnelRoute(id, kind, includes, excludes, enabled)`. `kind ∈ {PROXY, DIRECT, BLOCK}`.
+  The `PROXY` route id equals the `ProxyProfile.id`; `DIRECT`/`BLOCK` are built-in,
+  non-deletable pseudo-routes with the same entry editor.
+- A `RuleEntry` is one rule: optional `apps`, `domains`, `targets` (IP/CIDR with optional
+  port), `ports`, `protocols`. Conditions inside one entry are AND-combined; entries are
+  OR-combined; an entry also carries its own `enabled` flag.
+- List order of routes is priority order (drag to reorder).
+
+### Evaluation semantics
+
+1. **Global exclusions first** (`GlobalExclusions`, plus generated LAN bypass ranges when the
+   setting is ON). A match → DIRECT, no route is consulted.
+2. Routes are evaluated in list order. A route matches iff **≥1 include entry matches AND no
+   exclude entry matches**. Exclude beats include regardless of order.
+3. An exclude match skips that route and evaluation continues; the excluded flow never uses
+   that proxy.
+4. No route matches → `settings.defaultAction()` (DIRECT or BLOCK).
+
+`TunnelRouter.explain(flow)` returns the decision plus the matching route id and entry id;
+`TunnelEngine` logs one `decide <ip>:<port> -> <decision> route=<id> rule=<entryId>` line per
+new flow — the "why did this connection go there" aid.
+
+**Shadow warnings:** an include entry of a lower-priority route that is fully covered by a
+higher-priority route's include list will never be reached. `shadowedIncludeIds()` computes
+these heuristically (target-set / domain-set containment on evaluated routes only) and the
+UI marks them.
+
+### Why global exclusions are split two ways
+
+- **Apps:** `Builder.addDisallowedApplication(pkg)` — their traffic never enters the TUN, so
+  the code path, the CPU cost and any leak risk vanish. Provider apps (apps that must keep
+  working outside the tunnel, e.g. the proxy app itself) are the same list.
+  Changing this list requires re-establishing the VPN; the UI reconnects or prompts.
+- **IP/CIDR/domain (with ports):** handled by the router, sending the flow DIRECT.
+  Android's excluded-routes API (`Builder.addRoute`/exclusion, API 33+) works on prefixes
+  only — it cannot express ports or domains — and on older releases there is no per-prefix
+  exclusion at all, so a router-side DIRECT keeps one code path for every API level and is
+  exact for ports and fake-DNS-learned domains.
+
+**LAN bypass** is *generated*, never stored: `LanBypass.RANGES` (10/8, 172.16/12, 192.168/16,
+169.254/16, fc00::/7, fe80::/10) are appended to the effective global exclusions while the
+setting is ON. Storage stays untouched, migration stays trivial, and the UI lists exactly
+what is bypassed.
+
+### Migration
+
+`LegacyMigration.migrate()` is a pure function (unit-tested): old `RoutingRule`s with action
+"proxy X" become include entries of route X, DIRECT/BLOCK rules move to the pseudo-routes,
+and relative order inside each list is preserved. JSON export/import bumps to schema v2 and
+still imports v1 exports (v1 is migrated on import through the same function).
+
+### Ping
+
+`PingClient` measures two legs per proxy: TCP connect to `host:port` (reachability, median of
+3) and a full SOCKS5/HTTP handshake plus a small HTTP GET through the proxy (latency, median
+of 3, setup and response times kept apart). Max 3 concurrent, 5 s timeout, cancelled with
+the screen. Sockets are `protect()`-ed so a ping never loops through our own tunnel and works
+with the VPN on or off. For `127.0.0.1` proxies reachability is always ~0 ms and only proves
+the local port is open — the UI says so.

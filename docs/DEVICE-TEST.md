@@ -4,13 +4,26 @@ CI proves the app compiles, passes lint and unit tests. It does not prove the tu
 Run this list on a physical device before calling a build usable. Record Android version, device
 model, and proxy type (SOCKS5 / HTTP CONNECT) for each run.
 
+**Before anything: export a backup from the currently installed version** (Settings → Export).
+The v0.2.x → v0.3.0 migration is unit-tested but has never run on a device.
+
 ## 0. Setup
 
-- [ ] Install the APK (`adb install hamsafar-debug.apk`).
+- [ ] Install the APK (`adb install -r hamsafar-debug.apk`) **over** the existing v0.2.x install
+      (do not uninstall — migration must be tested on real data).
 - [ ] Have a reachable proxy: `ssh -D 1080 -N user@host` (SOCKS5) or an HTTP CONNECT proxy.
 - [ ] For SOCKS5 from the phone itself, a reachable LAN IP works; `127.0.0.1` refers to the phone.
 
-## 1. Connect / disconnect
+## 1. Migration from v0.2.x
+
+- [ ] Open the app: all old proxy profiles are present with host/port/credentials intact.
+- [ ] Every old "proxy X" rule is now an include entry of proxy X, in the same relative order.
+- [ ] Old DIRECT rules are on the DIRECT pseudo-proxy; old BLOCK rules on BLOCK.
+- [ ] Provider apps appear under Global exclusions → apps.
+- [ ] Export again, uninstall, reinstall, import the **old v0.2 export**: same result (v1 import).
+- [ ] Import a v0.3 export: round-trips without loss.
+
+## 2. Connect / disconnect
 
 - [ ] First connect shows the system VPN permission dialog; deny → app shows the permission message
       and stays idle.
@@ -18,16 +31,46 @@ model, and proxy type (SOCKS5 / HTTP CONNECT) for each run.
 - [ ] Disconnect → state idle, notification gone, `adb shell dumpsys connectivity | grep VPN` shows
       nothing owned by `hamsafar.app`.
 
-## 2. Proxy routing
+## 3. Permissions check + app picker (Samsung)
 
-- [ ] Add SOCKS5 proxy (host/port), default route = Proxy → open `https://ipinfo.io` in a browser:
-      the IP is the proxy's, not the carrier's.
-- [ ] Add HTTP CONNECT proxy with Basic auth → same check; wrong password → flows fail, app must not
-      leak (no direct fallback when kill-switch is on).
-- [ ] Proxy host down: with kill-switch ON traffic stops; with it OFF traffic follows the default
-      route — verify no leak by observing the IP.
+- [ ] Permissions screen reports the full app list is visible; count roughly matches
+      `adb shell pm list packages | wc -l`.
+- [ ] App picker lists **all** apps (not just Samsung ones), sorted, with icons; "show system
+      apps" adds the rest; search matches name and package; multi-select works; selected shown
+      first; scrolling is smooth.
+- [ ] Manual package entry accepts a valid package and rejects a fake one with an error.
+- [ ] Picker diagnostics line appears in logcat: number of apps before/after filters and the
+      QUERY_ALL_PACKAGES state.
+- [ ] On a Xiaomi/HyperOS device (if available): empty/short list triggers the OEM-permission
+      help card; granting `GET_INSTALLED_APPS` fixes it; declining leaves manual entry usable.
+- [ ] Work-profile / Secure Folder apps do not crash the picker.
 
-## 3. DNS (no leak)
+## 4. Per-proxy include / exclude
+
+- [ ] Proxy A with include domain `.example.com`, default DIRECT: only that domain goes through A.
+- [ ] Same proxy, exclude `example.com` — the flow skips A and follows the default route.
+- [ ] Exclude an IP with port `1.2.3.4:443` → that connection bypasses the proxy; other ports to
+      the same IP do not.
+- [ ] Exclude a CIDR port range `10.0.0.0/8:1-1024`.
+- [ ] Two proxies, A above B: overlapping include is won by A; B's fully-shadowed include shows the
+      shadow warning; removing A's entry makes B win.
+- [ ] Drag to reorder changes which proxy wins immediately.
+- [ ] DIRECT pseudo-proxy include for a browser package → that browser bypasses all proxies.
+- [ ] BLOCK pseudo-proxy include for a domain → connections to it time out.
+- [ ] Pasting 5 domains in one field creates 5 entries; invalid line shows an inline error and
+      nothing is saved.
+
+## 5. Global exclusions
+
+- [ ] Add an app to Global exclusions → its traffic bypasses the tunnel entirely (check
+      `dumpsys connectivity` / effective UID list) and the app asks for a reconnect.
+- [ ] Add IP `1.2.3.4:443` globally → direct while everything else is proxied.
+- [ ] Add a domain globally → direct, including when the domain was learned via fake-DNS.
+- [ ] LAN bypass ON: `curl http://192.168.1.1` (router) works while the default action is a proxy;
+      turn it OFF → the same request goes through the proxy and fails.
+- [ ] Global exclusion beats a proxy include for the same target.
+
+## 6. DNS (no leak)
 
 - [ ] `https://dnsleaktest.com` extended test while connected: only the proxy's resolver (or none)
       appears; never the mobile-carrier resolver.
@@ -35,18 +78,24 @@ model, and proxy type (SOCKS5 / HTTP CONNECT) for each run.
       `ATYP_DOMAIN` with the hostname (not an IP).
 - [ ] With default route = DIRECT, DNS follows the system path and the fake-IP pool is bypassed.
 
-## 4. Rules
+## 7. Ping / latency
 
-- [ ] Domain rule `*.example.com` → Proxy, everything else DIRECT: only that traffic goes through
-      the proxy (check the proxy server's connection log).
-- [ ] IP/CIDR rule `203.0.113.0/24` → BLOCK: `curl` to that range times out; other traffic unaffected.
-- [ ] Port rule `:443` → Proxy, default DIRECT: HTTPS goes via proxy, plain HTTP does not.
-- [ ] Per-app rule for a browser → Proxy while default = DIRECT: only that browser's traffic is
-      proxied. Repeat on Android 10+ only (older = UID unknown, rule should not match).
-- [ ] Rule priority: two overlapping rules — the higher one wins consistently.
-- [ ] Deleting an in-use proxy is refused with a message; after removing the rule it deletes.
+- [ ] Per-proxy Ping shows a colored chip with a millisecond value; "Ping all" runs several at once
+      (max 3 concurrently, noticeably).
+- [ ] Wrong password → chip is red and says auth failed; closed port → "refused"; unroutable host →
+      "timeout" after ~5 s.
+- [ ] With VPN connected, pings still work and do not loop through the tunnel (proxy log shows no
+      connection from the phone to itself).
+- [ ] `127.0.0.1` proxy: reachability ~0 ms with the localhost note visible.
+- [ ] Sort by latency reorders cards; auto-ping setting (default OFF) triggers on list open.
+- [ ] Closing the list cancels in-flight pings.
 
-## 5. Stability
+## 8. Logs: "why did this connection go there?"
+
+- [ ] `adb logcat | grep decide` shows one line per new flow with decision, route id and rule id.
+- [ ] Rule overview screen lists the rules in the same order the router applied them.
+
+## 9. Stability
 
 - [ ] Leave it connected 30+ minutes with background apps; flow count returns to ~0, memory stable
       in `adb shell dumpsys meminfo hamsafar.app` (no growth trend).
@@ -55,9 +104,9 @@ model, and proxy type (SOCKS5 / HTTP CONNECT) for each run.
 - [ ] Screen off / Doze: tunnel survives (foreground service), notification persists.
 - [ ] Force-stop the app: VPN disconnects, no orphaned notification.
 
-## 6. Localization
+## 10. Localization
 
 - [ ] System language = فارسی: every screen is Persian and RTL, no clipped labels.
 - [ ] System language = English: same screens in English, LTR.
-- [ ] Validation errors (empty name/host, bad port) appear in the system language after a language
-      switch + app restart.
+- [ ] Validation errors (empty name/host, bad port, bad CIDR) appear in the system language after a
+      language switch + app restart.

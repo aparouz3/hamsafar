@@ -1,43 +1,57 @@
 # Hamsafar (همسفر)
 
 An Android VPN app that takes the single `VpnService` slot and routes **each flow** through a
-user-defined SOCKS5 / HTTP CONNECT proxy, directly (`DIRECT`), or nowhere (`BLOCK`) — chosen by
-per-app, per-domain, per-IP/CIDR and per-port rules.
+user-defined SOCKS5 / HTTP CONNECT proxy, directly (`DIRECT`), or nowhere (`BLOCK`) — with the
+rules living **inside each proxy**.
 
 Hamsafar is not a proxy protocol client. It dials ordinary **SOCKS5** (with optional
 username/password) and **HTTP CONNECT** (with optional Basic auth) proxies — including ones another
 app exposes on `127.0.0.1:PORT`. No VLESS/VMess/Trojan/Shadowsocks, no NDK, no GPL engines.
 
+فارسی: [`README.fa.md`](README.fa.md)
+
 ## Features
 
 - One `VpnService`, full-tunnel TUN capture, pure-Kotlin userspace TCP/IP stack (no native code).
-- Rule engine with priority order, matching on:
-  - app (Android package, resolved to UID via `getConnectionOwnerUid`, API 29+),
-  - domain (`example.com`, `*.example.com`, `.example.com`),
-  - IP / CIDR (IPv4 and IPv6),
-  - ports and TCP/UDP protocol.
-- Actions per rule: `DIRECT`, `BLOCK`, or `Proxy(profileId)`.
-- Multiple proxy profiles (SOCKS5 / HTTP CONNECT, auth optional); a proxy in use by a rule cannot
-  be deleted.
+- **Proxies own their rules.** Each proxy has connection settings, an **Include** list ("send
+  this traffic through me") and an **Exclude** list ("never send this through me"). Built-in
+  `DIRECT` and `BLOCK` pseudo-proxies use the same editor; a configurable default action handles
+  everything that matches nothing.
+- Rule conditions: app package(s), domain / suffix / keyword, IP or CIDR (with optional port or
+  port range), port, TCP/UDP. Paste several lines at once to create one entry per line.
+- **Priority = list order** (drag to reorder). A proxy matches when at least one include entry
+  matches and no exclude entry matches; exclude always beats include. Shadowed includes are
+  flagged in the UI.
+- **Global exclusions** (independent of any proxy): apps, IP/CIDR with optional ports, domains.
+  Excluded apps never enter the TUN (`addDisallowedApplication`, also used for provider apps);
+  IP/domain exclusions are sent DIRECT by the router. **Bypass LAN / private ranges** toggle
+  (default ON) shows exactly which ranges are bypassed.
+- **Ping**: per-proxy reachability (TCP connect, median of 3) and real latency through the proxy
+  (handshake + small HTTP request, median of 3), colored chips, "Ping all", optional sort by
+  latency and auto-ping on list open (default OFF).
+- **App picker that lists all installed apps**: `QUERY_ALL_PACKAGES`, full list with a "show
+  system apps" toggle, search, multi-select, manual package entry, and a first-run **Permissions
+  check** (package visibility, MIUI-style OEM installed-apps permission, VPN consent,
+  notifications, battery optimization).
+- Rule overview screen (all effective rules in evaluation order) and per-connection decision logs
+  (`decide <ip:port> -> <decision> route=<id> rule=<entryId>`).
 - No DNS leak: fake-DNS pool `198.18.0.0/15` keeps the domain and hands it to the proxy via
-  `ATYP_DOMAIN` / `CONNECT host:port`; DNS on :53 follows the same rules, with DNS-over-TCP fallback.
-- Default route for unmatched traffic, kill-switch (block instead of leak when a proxy is down),
-  UDP-over-proxy toggle, DNS mode selector.
+  `ATYP_DOMAIN` / `CONNECT host:port`; DNS on :53 follows the same routing.
+- Default action, kill-switch, UDP-over-proxy toggle, DNS mode selector.
 - Persian (فارسی) and English UI, RTL-aware.
-- No analytics, no telemetry, no network permission except the tunnel itself.
+- No analytics, no telemetry.
 
-## How it works
+## How rules are evaluated
 
-```
-app traffic ──► TUN ──► TunnelEngine ──► RuleEngine ──► DIRECT  ──► protected socket
-                                        (FlowInfo)  ├── Proxy(id) ──► SOCKS5 / HTTP CONNECT
-                                                    └── BLOCK   ──► drop + RST
-```
+1. **Global exclusions** (including LAN bypass ranges when ON) — match goes `DIRECT`, no proxy
+   is consulted.
+2. Proxies in **list order**: first proxy with a matching include entry and no matching exclude
+   entry wins.
+3. Nothing matches → the **default action** (DIRECT or BLOCK).
 
-`domain/` is a pure-JVM module (rule engine, CIDR/domain/port matchers, IP packet codec, SOCKS5 and
-HTTP CONNECT dialers, TCP relay, fake-DNS) with no Android imports, unit-tested on the JVM.
-`app/` contains the `VpnService`, the TUN engine, Room/DataStore persistence and the Compose UI.
-Design rationale and rejected alternatives: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Exclude entries support `1.2.3.4`, `1.2.3.4:443`, `[2001:db8::1]:443`, CIDR with optional port
+or port range, and domains (`example.com` exact, `.example.com` suffix, plain keyword). All input
+is validated with inline errors and shown in normalized form.
 
 ## Build & CI
 
@@ -52,24 +66,26 @@ CI on every push to `main`: domain tests → app unit tests → Android Lint (`a
 `MissingTranslation` promoted to error) → `assembleDebug` → artifact `hamsafar-debug-apk`.
 Releases are built and signed on git tags — see [`docs/RELEASE.md`](docs/RELEASE.md).
 
-Install the debug build: download the artifact, `adb install hamsafar-debug.apk`, grant the VPN
-permission prompt, add a proxy, add rules, connect.
+Install the debug build: download the artifact, `adb install hamsafar-debug.apk`, run the
+permissions check, add a proxy, add include/exclude rules, connect.
 
-## Status
+## Upgrading from v0.2.x
 
-Milestones M0–M5 are done and green in CI: architecture, Gradle skeleton + CI, data layer + rule
-engine, VPN data plane, Compose UI, i18n/lint polish (v0.2.0). M6 = docs + release tooling (this
-tree). What has **not** been verified: runtime behavior on a physical device — CI proves build,
-lint, and unit tests only. Use [`docs/DEVICE-TEST.md`](docs/DEVICE-TEST.md) before trusting it.
+Existing profiles and rules are migrated on first launch / JSON import: old "proxy X" rules move
+into proxy X's include list (order preserved), DIRECT/BLOCK rules move to the pseudo-proxies,
+provider apps move into the global app exclusions. **Export a backup before upgrading** (Settings
+→ Export) — the migration is unit-tested but cannot be device-tested.
 
 ## Known limitations
 
 - Per-app rules need Android 10+ (`getConnectionOwnerUid`); on older versions the UID is unknown
   and app rules do not match.
+- Work-profile, Samsung Secure Folder and Dual Messenger apps run under other user IDs; they are
+  listed when visible but per-app selection for them is not guaranteed.
 - ~64 KB TCP receive window (no window scaling in the relay) — throughput on far/high-latency
   proxies is capped.
-- Fragmented IP packets are dropped (TUN MTU keeps normal traffic from fragmenting).
-- IPv6 is routed into the TUN and dropped unless a proxy route can carry it; QUIC (UDP 443) is
+- Fragmented IP packets are dropped; no ICMP.
+- IPv6 is routed into the TUN and dropped unless the route can carry it; QUIC (UDP 443) is
   tunnelled only with UDP-over-proxy enabled, otherwise blocked and the client falls back to TCP.
 - Exactly one VPN at a time — Android allows a single `VpnService`.
 

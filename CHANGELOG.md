@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
+on GitHub and built/signed in CI.
+
+## [0.3.0] — unreleased
+
+### Changed — routing model
+- Rules now live **inside each proxy**: every proxy has an Include list and an Exclude list.
+  The separate "Routing rules" screen is gone; navigation is Proxies → Proxy detail.
+- Built-in, non-deletable `DIRECT` and `BLOCK` pseudo-proxies with the same rule editor.
+- Evaluation: global exclusions → proxies in priority order (first match wins) → default
+  action. Include AND-matches inside an entry, OR across entries; **exclude always beats
+  include**.
+- Priority is the proxy list order; drag to reorder.
+- Shadow warnings: include entries fully covered by a higher-priority proxy are marked in the
+  UI and in the rule overview.
+- Per-connection decision log line `decide <ip:port> -> <decision> route=<id> rule=<entryId>`.
+
+### Added
+- **Exclude entries** per proxy: IP with optional port, CIDR with optional port range, domains
+  (exact / suffix / keyword), app packages, strict parsing with inline errors and multi-line
+  paste (one entry per line), normalized display.
+- **Global exclusions** screen, independent of proxies: apps (via `addDisallowedApplication`,
+  unified with provider apps), IP/CIDR/domain with ports. **Bypass LAN / private ranges**
+  toggle (default ON) with the exact generated ranges listed.
+- **Ping / latency**: reachability (TCP connect, median of 3) and latency through the proxy
+  (handshake + small HTTP request, median of 3), colored chips, per-proxy and "Ping all"
+  (max 3 concurrent, 5 s timeout, cancelled with the screen), optional sort by latency and
+  auto-ping on list open (default OFF). Works with the VPN on and off.
+- **Rule overview** screen: every effective rule in evaluation order, with shadow marks.
+- **App picker fix**: `QUERY_ALL_PACKAGES` in the manifest — Android 11+ package visibility was
+  why only Samsung's own apps were listed. Full list with "show system apps" toggle, search,
+  multi-select, selected-first, manual package entry, off-main-thread load with icon cache.
+- **Permissions check** flow (first run and from settings): detects a truncated app list by
+  comparing PackageManager query counts, requests the OEM installed-apps permission
+  (`com.android.permission.GET_INSTALLED_APPS`) where it exists (MIUI/HyperOS), opens the app's
+  system settings page with instructions, and covers VPN consent, Android 13+ notifications and
+  optional battery-optimization exemption. Nothing is blocked when declined.
+- Diagnostics log on picker load: total apps, counts after each filter, QUERY_ALL_PACKAGES state.
+- JSON export/import: schema v2; v1 exports are still imported and run through the migration.
+
+### Migration
+- Existing profiles and rules are migrated on first launch and on import: "proxy X" rules move
+  into proxy X's Include list preserving order, DIRECT/BLOCK rules move to the pseudo-proxies,
+  provider apps move into the global app exclusions. The migration is a pure Kotlin function
+  with unit tests. **Export a backup before upgrading.**
+
+### Docs
+- Architecture: new routing model, semantics, global-exclusions split (apps vs IP/domain),
+  migration, ping design.
+- README (en/fa) rewritten; device-test checklist extended with migration, include/exclude,
+  global exclusions, ping and permission cases.
+
+## [0.2.0] — 2026-12-11
+
+- M0–M6: architecture, Gradle skeleton + CI, data layer + rule engine, VPN data plane,
+  Compose UI, i18n/lint polish, docs + release tooling. First signed release.
