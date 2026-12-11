@@ -326,6 +326,9 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
     var password by remember { mutableStateOf(initial?.password ?: "") }
     var expanded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val errNameRequired = stringResource(R.string.error_name_required)
+    val errHostRequired = stringResource(R.string.error_host_required)
+    val errPortInvalid = stringResource(R.string.error_port_invalid)
 
     Scaffold(topBar = { TopBar(stringResource(R.string.proxy_edit_title), onBack) }) { padding ->
         Column(
@@ -381,10 +384,9 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                 onClick = {
                     val portNum = port.toIntOrNull()
                     when {
-                        name.isBlank() -> error = context.getString(R.string.error_name_required)
-                        host.isBlank() -> error = context.getString(R.string.error_host_required)
-                        portNum == null || portNum !in 1..65535 ->
-                            error = context.getString(R.string.error_port_invalid)
+                        name.isBlank() -> error = errNameRequired
+                        host.isBlank() -> error = errHostRequired
+                        portNum == null || portNum !in 1..65535 -> error = errPortInvalid
                         else -> {
                             val profile = ProxyProfile(
                                 id = initial?.id ?: UUID.randomUUID().toString(),
@@ -500,6 +502,7 @@ private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
     var error by remember { mutableStateOf<String?>(null) }
+    val errChooseProxy = stringResource(R.string.error_choose_proxy)
 
     var domainsText by remember { mutableStateOf(initial?.domains?.joinToString("\n") ?: "") }
     var cidrsText by remember { mutableStateOf(initial?.ipCidrs?.joinToString("\n") ?: "") }
@@ -664,7 +667,7 @@ private fun RuleEditScreen(initial: RoutingRule?, onBack: () -> Unit) {
                         else -> {
                             val pid = selectedProxyId
                             if (pid == null) {
-                                error = context.getString(R.string.error_choose_proxy)
+                                error = errChooseProxy
                                 return@Button
                             }
                             RouteDecision.Proxy(pid)
