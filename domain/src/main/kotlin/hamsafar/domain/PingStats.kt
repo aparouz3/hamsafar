@@ -40,7 +40,10 @@ data class PingResult(
 fun median(values: List<Long>): Long? {
     if (values.isEmpty()) return null
     val sorted = values.sorted()
-    return sorted[sorted.size / 2]
+    val mid = sorted.size / 2
+    // Even counts average the two middle values; pings use 3 rounds, so this
+    // only matters in tests and if ROUNDS ever changes.
+    return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2
 }
 
 object PingThresholds {
