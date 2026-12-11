@@ -20,13 +20,13 @@ class ExportImportTest {
         val routes = listOf(
             TunnelRoute(
                 "p1", RouteKind.PROXY,
-                includes = listOf(RuleEntry(id = "e1", apps = listOf("com.example.app"))),
-                excludes = listOf(RuleEntry(id = "e2", domains = listOf("ads.example.com")))
+                includes = listOf(RouteEntry(id = "e1", apps = listOf("com.example.app"))),
+                excludes = listOf(RouteEntry(id = "e2", domains = listOf("ads.example.com")))
             ),
             TunnelRoute(RouteIds.DIRECT, RouteKind.DIRECT),
             TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK)
         )
-        val global = listOf(RuleEntry(id = "g1", targets = listOf("192.168.0.0/16")))
+        val global = listOf(RouteEntry(id = "g1", targets = listOf("192.168.0.0/16")))
         val text = ExportCodec.export(listOf(proxy), routes, global)
         val imported = ExportCodec.import(text)
         assertEquals(2, imported.fromVersion)

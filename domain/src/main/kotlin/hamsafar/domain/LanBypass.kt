@@ -16,7 +16,7 @@ object LanBypass {
         "fe80::/10"
     )
 
-    fun entries(): List<RuleEntry> = RANGES.map { range ->
-        RuleEntry(id = "lan:$range", targets = listOf(range))
+    fun entries(): List<RouteEntry> = RANGES.map { range ->
+        RouteEntry(id = "lan:$range", targets = listOf(range))
     }
 }

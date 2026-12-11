@@ -1,8 +1,8 @@
 package hamsafar.domain
 
 /**
- * Default route for flows that match no rule.
- * Proxy defaults are per-rule; the fallback is always direct-or-block.
+ * Default route for flows that match no route.
+ * Proxy defaults are per-route; the fallback is always direct-or-block.
  */
 enum class DefaultRoute {
     DIRECT,
@@ -19,7 +19,7 @@ enum class DnsMode {
     /** Answer locally with fake IPs from 198.18.0.0/15, no DNS leaves the device. */
     FAKE_IP,
 
-    /** Forward DNS through the normal routing rules (can leak to the underlying network). */
+    /** Forward DNS through the normal routing routes (can leak to the underlying network). */
     ROUTED
 }
 
@@ -38,7 +38,7 @@ data class AppSettings(
     val autoPingOnList: Boolean = false,
     val sortByLatency: Boolean = false
 ) {
-    /** Route decision applied to flows that match no rule. */
+    /** Route decision applied to flows that match no route. */
     fun defaultAction(): RouteDecision =
         if (killSwitch) RouteDecision.Block else defaultRoute.toRouteDecision()
 }

@@ -231,7 +231,7 @@ class HamsafarVpnService : VpnService() {
     /**
      * API 29+: `ConnectivityManager.getConnectionOwnerUid` attributes a
      * socket address to the owning UID without `QUERY_ALL_PACKAGES`.
-     * Older devices return -1 (unknown); per-app rules simply won't match
+     * Older devices return -1 (unknown); per-app routes simply won't match
      * there, which is documented rather than faked.
      */
     private fun lookupUid(

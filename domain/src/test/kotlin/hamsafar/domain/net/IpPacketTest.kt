@@ -58,6 +58,21 @@ class IpPacketTest {
     }
 
     @Test
+    fun knownTransportChecksums() {
+        // Values computed independently (RFC 1071) — guards against a
+        // pseudo-header regression drifting together with the verifier.
+        val tcp = IpPacket.buildTcp(
+            srcIp = "10.0.0.2", dstIp = "93.184.216.34", srcPort = 51111, dstPort = 443,
+            seq = 1000, ackNum = 2000, flags = IpPacket.FLAG_PSH or IpPacket.FLAG_ACK,
+            window = 65535, payload = byteArrayOf(1, 2, 3, 4, 5)
+        )
+        assertEquals(0x91CA, IpPacket.u16(tcp, 20 + 16))
+
+        val udp = IpPacket.buildUdp("10.10.0.1", "1.1.1.1", 53, 9, "hello".toByteArray())
+        assertEquals(0xAFB7, IpPacket.u16(udp, 20 + 6))
+    }
+
+    @Test
     fun garbageRejected() {
         assertNull(IpPacket.parse(byteArrayOf(0x45, 0, 0), 3))
         assertNull(IpPacket.parse(ByteArray(20), 20)) // version 0
@@ -74,12 +89,18 @@ class IpPacketTest {
     }
 
     private fun pseudoChecksum(pkt: ByteArray, parsed: IpPacket.Parsed): Int {
-        // recompute with checksum field included: must fold to 0
+        // Recompute the RFC 791 pseudo-header the proper way: address bytes
+        // are summed as 16-bit words. The production code originally summed
+        // raw bytes; this test must stay independent so it cannot drift
+        // together with a production bug again.
         val kind = if (parsed.protocol == IpPacket.PROTO_TCP) IpPacket.PROTO_TCP else IpPacket.PROTO_UDP
         val len = parsed.payloadLength
         var initial = 0L
-        for (b in IpPacket.ipv4Bytes(parsed.srcIp)) initial += b.toInt() and 0xFF
-        for (b in IpPacket.ipv4Bytes(parsed.dstIp)) initial += b.toInt() and 0xFF
+        for (ip in listOf(parsed.srcIp, parsed.dstIp)) {
+            val b = IpPacket.ipv4Bytes(ip)
+            initial += ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)
+            initial += ((b[2].toInt() and 0xFF) shl 8) or (b[3].toInt() and 0xFF)
+        }
         initial += kind.toLong()
         initial += len.toLong()
         return IpPacket.checksum(pkt, parsed.payloadOffset, len, initial)

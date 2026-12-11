@@ -28,7 +28,7 @@ class TunnelRouterTest {
         apps: List<String> = emptyList(),
         domains: List<String> = emptyList(),
         targets: List<String> = emptyList()
-    ) = RuleEntry(id = id, apps = apps, domains = domains, targets = targets)
+    ) = RouteEntry(id = id, apps = apps, domains = domains, targets = targets)
 
     @Test
     fun firstMatchingRouteWins() {
@@ -131,7 +131,7 @@ class TunnelRouterTest {
     fun disallowedPackagesFromAppOnlyGlobals() {
         val global = listOf(
             entry("g1", apps = listOf("com.example.app")),
-            RuleEntry(id = "g2", apps = listOf("com.mixed"), domains = listOf("example.com"))
+            RouteEntry(id = "g2", apps = listOf("com.mixed"), domains = listOf("example.com"))
         )
         val router = TunnelRouter(emptyList(), global)
         assertEquals(setOf("com.example.app"), router.disallowedPackages())

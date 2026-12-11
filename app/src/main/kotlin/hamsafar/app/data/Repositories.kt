@@ -8,7 +8,7 @@ import hamsafar.app.data.db.toEntities
 import hamsafar.app.data.db.toEntity
 import hamsafar.app.data.db.toGlobalEntity
 import hamsafar.domain.ProxyProfile
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -56,10 +56,10 @@ class RouteRepository(private val dao: RouteDao) {
         dao.deleteRoute(id)
     }
 
-    /** Removes every rule that sends traffic to [target] (deleted proxy). */
+    /** Removes every route that sends traffic to [target] (deleted proxy). */
     suspend fun deleteTargeting(target: String) {
         dao.deleteEntriesTargeting(target)
-        dao.deleteRulesTargeting(target)
+        dao.deleteRoutesTargeting(target)
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) = dao.setRouteEnabled(id, enabled)
@@ -68,15 +68,15 @@ class RouteRepository(private val dao: RouteDao) {
 /** Global exclusions: matching traffic never enters the tunnel logic. */
 class GlobalExclusionRepository(private val dao: GlobalExclusionDao) {
 
-    fun observe(): Flow<List<RuleEntry>> =
+    fun observe(): Flow<List<RouteEntry>> =
         dao.observe().map { list ->
             list.sortedBy { it.position }.map { it.toDomain() }
         }
 
-    suspend fun current(): List<RuleEntry> =
+    suspend fun current(): List<RouteEntry> =
         dao.all().sortedBy { it.position }.map { it.toDomain() }
 
-    suspend fun replaceAll(entries: List<RuleEntry>) =
+    suspend fun replaceAll(entries: List<RouteEntry>) =
         dao.replaceAll(entries.mapIndexed { index, entry -> entry.toGlobalEntity(index) })
 
     suspend fun delete(id: String) = dao.delete(id)

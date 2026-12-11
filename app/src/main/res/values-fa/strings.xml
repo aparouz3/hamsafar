@@ -15,21 +15,21 @@
 
     <!-- navigation -->
     <string name="nav_proxies">پروکسی‌ها</string>
-    <string name="nav_rules">قواعد مسیریابی</string>
+    <string name="nav_routes">مسیرها</string>
     <string name="nav_settings">تنظیمات</string>
-    <string name="rules_title">قوانین</string>
-    <string name="rules_priority_hint">قوانین از بالا به پایین بررسی می‌شوند. اولین قانونی که شاملش مطابقت کند — و استثناهایش مطابقت نکند — پروکسی را تعیین می‌کند.</string>
-    <string name="rules_empty">هنوز قانونی نیست. روی + بزنید، قانون بسازید، مشخص کنید چه چیزی را مطابقت می‌کند، بعد پروکسی اختصاص دهید.</string>
-    <string name="rule_new_title">قانون جدید</string>
-    <string name="rule_name_label">نام قانون</string>
-    <string name="rule_target_label">ارسال از طریق</string>
-    <string name="rule_name_required">برای قانون اسم بگذارید.</string>
-    <string name="rule_proxy_required">ابتدا پروکسی اضافه کنید، یا مستقیم / مسدود را انتخاب کنید.</string>
-    <string name="rule_target_missing">پروکسی این قانون حذف شده است. ترافیک مطابق این قانون مستقیم می‌رود.</string>
-    <string name="rule_delete">حذف قانون</string>
-    <string name="rule_delete_title">این قانون حذف شود؟</string>
-    <string name="rule_delete_text">قانون و ورودی‌های ارسال/استثنایش حذف می‌شوند.</string>
-    <string name="proxies_hint">پروکسی‌ها فقط اتصال‌اند. قوانین مشخص می‌کنند کدام ترافیک از آن‌ها رد شود.</string>
+    <string name="routes_title">مسیرها</string>
+    <string name="routes_hint">هر مسیر مستقل است: هر چه را مطابقت کند از پروکسی خودش رد می‌شود و همهٔ مسیرها موازی کار می‌کنند. اگر یک اتصال با بیش از یک مسیر جور درآمد، اولین مسیر فهرست تصمیم می‌گیرد.</string>
+    <string name="routes_empty">هنوز مسیری نیست. روی + بزنید، مسیر بسازید، مشخص کنید چه چیزی را مطابقت می‌کند، بعد معلوم کنید ترافیکش کجا برود.</string>
+    <string name="route_new_title">مسیر جدید</string>
+    <string name="route_name_label">نام مسیر</string>
+    <string name="route_target_label">ارسال از طریق</string>
+    <string name="route_name_required">برای مسیر اسم بگذارید.</string>
+    <string name="route_proxy_required">ابتدا پروکسی اضافه کنید، یا مستقیم / مسدود را انتخاب کنید.</string>
+    <string name="route_target_missing">پروکسی این مسیر حذف شده است. ترافیکش مستقیم می‌رود.</string>
+    <string name="route_delete">حذف مسیر</string>
+    <string name="route_delete_title">این مسیر حذف شود؟</string>
+    <string name="route_delete_text">مسیر و ورودی‌های ارسال/استثنایش حذف می‌شوند.</string>
+    <string name="proxies_hint">پروکسی‌ها فقط اتصال‌اند. مسیرها مشخص می‌کنند کدام ترافیک از آن‌ها رد شود.</string>
     <string name="action_back">بازگشت</string>
     <string name="action_save">ذخیره</string>
     <string name="action_cancel">انصراف</string>
@@ -42,7 +42,7 @@
     <string name="proxy_delete">حذف پروکسی</string>
     <string name="proxy_delete_title">این پروکسی حذف شود؟</string>
     <string name="proxy_delete_confirm">پروفایل پروکسی حذف خواهد شد.</string>
-    <string name="proxy_delete_in_use">قوانینی که از این پروکسی استفاده می‌کنند هم حذف می‌شوند.</string>
+    <string name="proxy_delete_in_use">مسیرهایی که از این پروکسی استفاده می‌کنند هم حذف می‌شوند.</string>
     <string name="proxy_none">پروکسی انتخاب نشده</string>
     <string name="proxy_name">نام</string>
     <string name="proxy_type">نوع</string>
@@ -51,19 +51,19 @@
     <string name="proxy_username_optional">نام کاربری (اختیاری)</string>
     <string name="proxy_password_optional">گذرواژه (اختیاری)</string>
 
-    <!-- rules -->
-    <string name="rule_add">افزودن قاعده</string>
-    <string name="rule_empty">هنوز قاعده‌ای نیست. تا اضافه‌شدن قاعده، ترافیک از مسیر پیش‌فرض تنظیمات می‌رود.</string>
-    <string name="rule_edit_title">قاعدهٔ مسیریابی</string>
-    <string name="rule_action">اقدام</string>
-    <string name="rule_no_proxies">ابتدا پروکسی اضافه کنید، یا DIRECT / BLOCK را انتخاب کنید.</string>
-    <string name="rule_domains">دامنه‌ها (هر کدام یک خط)</string>
-    <string name="rule_domains_hint">خالی = همهٔ دامنه‌ها. پشتیبانی از example.com، *.example.com، .example.com</string>
-    <string name="rule_ip_cidrs">IP / CIDR (هر کدام یک خط)</string>
-    <string name="rule_cidrs_hint">خالی = همهٔ IPها. مثال: 203.0.113.0/24 یا 192.0.2.10</string>
-    <string name="rule_ports">پورت‌ها (با کاما جدا کنید، مثلاً 443، 8000-8100)</string>
-    <string name="rule_apps">اپ‌ها</string>
-    <string name="rule_app_count">%1$d اپ</string>
+    <!-- routes: what a route matches -->
+    <string name="route_add">افزودن مسیر</string>
+    <string name="route_empty">هنوز مسیری نیست. تا اضافه‌شدن مسیر، ترافیک از مسیر پیش‌فرض تنظیمات می‌رود.</string>
+    <string name="route_edit_title">مسیر</string>
+    <string name="route_action">عمل</string>
+    <string name="route_no_proxies">ابتدا پروکسی اضافه کنید، یا DIRECT / BLOCK را انتخاب کنید.</string>
+    <string name="route_domains">دامنه‌ها (هر کدام یک خط)</string>
+    <string name="route_domains_hint">خالی = همهٔ دامنه‌ها. پشتیبانی از example.com، *.example.com، .example.com</string>
+    <string name="route_ip_cidrs">IP / CIDR (هر کدام یک خط)</string>
+    <string name="route_cidrs_hint">خالی = همهٔ IPها. مثال: 203.0.113.0/24 یا 192.0.2.10</string>
+    <string name="route_ports">پورت‌ها (با کاما جدا کنید، مثلاً 443، 8000-8100)</string>
+    <string name="route_apps">اپ‌ها</string>
+    <string name="route_apps_more">%1$s +%2$d</string>
 
     <!-- validation -->
     <string name="error_name_required">نام لازم است</string>
@@ -75,7 +75,7 @@
     <string name="apps_loading">در حال بارگذاری اپ‌های نصب‌شده…</string>
 
     <string name="action_done">تمام</string>
-    <string name="rule_apps_count">اپ‌ها (%1$d)</string>
+    <string name="route_apps_count">اپ‌ها (%1$d)</string>
     <string name="app_picker_choose">انتخاب اپ‌ها</string>
     <string name="app_picker_title">انتخاب اپ‌ها</string>
     <string name="app_picker_selected_count">%1$d انتخاب‌شده</string>
@@ -103,40 +103,40 @@
     <string name="permissions_recheck">اجرای دوباره بررسی</string>
 
     <!-- settings -->
-    <string name="settings_default_route">مسیر پیش‌فرض (وقتی هیچ قاعده‌ای منطبق نیست)</string>
+    <string name="settings_default_route">مسیر پیش‌فرض (وقتی هیچ مسیری منطبق نیست)</string>
     <string name="settings_kill_switch">کیل سوییچ (اگر پروکسی در دسترس نبود، ترافیک مسیر‌داده‌شده مسدود شود)</string>
     <string name="settings_udp_over_proxy">UDP از طریق پروکسی</string>
     <string name="settings_dns_mode">حالت DNS</string>
     <string name="settings_dns_fake_ip">آی‌پی جعلی</string>
     <string name="settings_dns_routed">مسیریابی‌شده</string>
-    <string name="settings_about">همسفر هر اتصال را بر اساس قواعد بالا از پروکسی، مستقیم یا مسدود عبور می‌دهد. درخواست‌های DNS روی پورت ۵۳ هم از همان قواعد پیروی می‌کنند.</string>
-    <string name="route_include">قواعد ارسال</string>
-    <string name="route_exclude">قواعد استثنا</string>
+    <string name="settings_about">همسفر هر اتصال را بر اساس مسیرهای بالا از پروکسی، مستقیم یا مسدود عبور می‌دهد. درخواست‌های DNS روی پورت ۵۳ هم از همان مسیرها پیروی می‌کنند.</string>
+    <string name="route_include">ارسال</string>
+    <string name="route_exclude">استثنا</string>
     <string name="route_add_include">افزودن ارسال</string>
     <string name="route_add_exclude">افزودن استثنا</string>
     <string name="route_include_empty">خالی است. ترافیک فقط وقتی از این مسیر می‌رود که یک قاعدهٔ ارسال مطابقت کند.</string>
     <string name="route_exclude_empty">استثنایی نیست.</string>
     <string name="route_builtin_direct">مستقیم (توکار)</string>
     <string name="route_builtin_block">مسدود (توکار)</string>
-    <string name="route_priority_hint">ترتیب = اولویت: با دستگیره جابه‌جا کنید. اولین مسیر مطابق برنده است.</string>
+    <string name="routes_priority_hint">با دستگیره جابه‌جا کنید. ترتیب فقط وقتی مهم است که یک اتصال با بیش از یک مسیر جور دربیاید؛ آن‌وقت اولین مسیر برنده است.</string>
     <string name="route_move_up">بالا</string>
     <string name="route_move_down">پایین</string>
     <string name="route_connection">اتصال</string>
     <string name="route_edit_proxy">ویرایش تنظیمات پروکسی</string>
     <string name="route_default_hint">ترافیکی که با هیچ مسیری مطابقت نکند از اقدام پیش‌فرض تنظیمات استفاده می‌کند.</string>
-    <string name="entry_editor_title">قاعده</string>
+    <string name="entry_editor_title">ورودی مسیر</string>
     <string name="entry_field_domains">دامنه‌ها (دقیق، .پسوند یا کلیدواژه)، هر خط یکی</string>
     <string name="entry_field_targets">آی‌پی / CIDR با پورت اختیاری، هر خط یکی (مثل 1.2.3.4:443، 10.0.0.0/8:80-90، [2001:db8::1]:443)</string>
     <string name="entry_field_ports">پورت یا بازه، جداشده با کاما (443، 8000-8100)</string>
     <string name="entry_field_protocols">پروتکل</string>
     <string name="entry_field_apps">اپ‌ها</string>
-    <string name="entry_catch_all">قاعدهٔ خالی با همهٔ ترافیک مطابقت می‌کند</string>
-    <string name="entry_shadowed">توسط مسیری با اولویت بالاتر پوشیده شده</string>
+    <string name="entry_catch_all">قاعدهٔ خالی با همهٔ ترافیک منطبق می‌شود</string>
+    <string name="entry_shadowed">با مسیر زودتری هم جور درمی‌آید؛ همان برنده است</string>
     <string name="entry_disabled_short">خاموش</string>
     <string name="entry_invalid_domain">دامنهٔ نامعتبر: %1$s</string>
     <string name="entry_invalid_target">آی‌پی/CIDR نامعتبر: %1$s</string>
     <string name="entry_invalid_port">پورت نامعتبر: %1$s</string>
-    <string name="overview_title">نمای قواعد</string>
+    <string name="overview_title">نمای مسیرها</string>
     <string name="overview_global">استثناهای کلی</string>
     <string name="overview_include">ارسال</string>
     <string name="overview_exclude">استثنا</string>
@@ -157,7 +157,7 @@
     <string name="route_add_proxy">افزودن پروکسی</string>
     <string name="route_delete_proxy">حذف پروکسی</string>
     <string name="proxies_empty">هنوز پروکسی‌ای نیست. برای عبور ترافیک یکی اضافه کنید.</string>
-    <string name="proxy_delete_route_in_use">این پروکسی قاعده دارد و همراه قواعد ارسال/استثنا حذف می‌شود.</string>
+    <string name="proxy_delete_route_in_use">این پروکسی در مسیرها استفاده می‌شود. آن مسیرها هم حذف می‌شوند.</string>
     <string name="action_add">افزودن</string>
     <string name="ping_now">پینگ</string>
     <string name="ping_all">پینگ همه</string>

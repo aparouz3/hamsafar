@@ -3,7 +3,7 @@ package hamsafar.domain
 import kotlinx.serialization.Serializable
 
 /**
- * Where a rule sends traffic: a proxy profile, or the built-in DIRECT/BLOCK
+ * Where a route sends traffic: a proxy profile, or the built-in DIRECT/BLOCK
  * pseudo-targets (no profile needed).
  */
 @Serializable
@@ -18,13 +18,13 @@ object RouteIds {
 }
 
 /**
- * One include or exclude rule. Non-empty condition lists are AND-combined
+ * One include or exclude entry. Non-empty condition lists are AND-combined
  * inside the entry; entries are OR-combined (any entry matching is enough).
  *
  * `targets` holds normalized [IpTarget] specs (IP/CIDR + optional port).
  */
 @Serializable
-data class RuleEntry(
+data class RouteEntry(
     val id: String,
     val enabled: Boolean = true,
     val apps: List<String> = emptyList(),
@@ -45,12 +45,12 @@ data class RuleEntry(
 }
 
 /**
- * One user-visible rule: a name, the traffic it matches (include entries),
+ * One user-visible route: a name, the traffic it matches (include entries),
  * what it must never match (exclude entries) and where matching traffic goes
  * ([target] = proxy profile id, or [RouteIds.DIRECT] / [RouteIds.BLOCK]).
  *
- * Rules are evaluated in list order; the first rule whose include matches and
- * whose excludes do not wins. Multiple rules may share one proxy.
+ * Routes are evaluated in list order in list order; the first route whose include matches and
+ * whose excludes do not wins. Multiple routes may share one proxy.
  *
  * [target] defaults to [id] so routes from the v0.3 model (id == proxy id)
  * and old JSON backups decode unchanged.
@@ -59,8 +59,8 @@ data class RuleEntry(
 data class TunnelRoute(
     val id: String,
     val kind: RouteKind,
-    val includes: List<RuleEntry> = emptyList(),
-    val excludes: List<RuleEntry> = emptyList(),
+    val includes: List<RouteEntry> = emptyList(),
+    val excludes: List<RouteEntry> = emptyList(),
     val enabled: Boolean = true,
     val name: String = "",
     val target: String = id
@@ -83,7 +83,7 @@ data class EntryIssue(val field: EntryIssueField, val value: String)
 
 object EntryValidator {
 
-    fun validate(entry: RuleEntry): List<EntryIssue> {
+    fun validate(entry: RouteEntry): List<EntryIssue> {
         val issues = ArrayList<EntryIssue>()
         for (d in entry.domains) {
             if (!DomainMatcher.isValidPattern(d)) issues += EntryIssue(EntryIssueField.DOMAIN, d)
@@ -101,7 +101,7 @@ object EntryValidator {
     }
 
     /** Normalizes the parts that have a canonical form; invalid items dropped. */
-    fun sanitize(entry: RuleEntry): RuleEntry = entry.copy(
+    fun sanitize(entry: RouteEntry): RouteEntry = entry.copy(
         apps = entry.apps.map { it.trim() }.filter { PackageName.isValid(it) }.distinct(),
         domains = entry.domains.map { DomainMatcher.normalize(it) }
             .filter { DomainMatcher.isValidPattern(it) }.distinct(),

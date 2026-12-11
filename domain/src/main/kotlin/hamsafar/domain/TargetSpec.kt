@@ -62,7 +62,7 @@ class IpTarget private constructor(val cidr: Cidr, val ports: IntRange?) {
     }
 }
 
-/** Port / port-range parsing shared by targets and rule entries. */
+/** Port / port-range parsing shared by routes and route entries. */
 object PortSpec {
 
     fun parseRange(raw: String): IntRange? {

@@ -10,7 +10,7 @@ package hamsafar.domain
  *  - ".example.com"    the apex AND any subdomain (convenience form)
  *
  * Anything else (bare "*", embedded wildcards) is treated as an exact
- * literal; [RuleValidator] flags it so the UI can refuse to save it.
+ * literal; the entry validator flags it so the UI can refuse to save it.
  */
 object DomainMatcher {
 

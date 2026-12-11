@@ -3,6 +3,25 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.4.1] — 2026-12-11
+
+### Fixed — tunnel carried no traffic
+- **Every packet the engine wrote back to the app had an invalid TCP/UDP checksum.** The
+  pseudo-header was built by summing the IP address *bytes* instead of 16-bit words, so the kernel
+  silently dropped every SYN-ACK, data and UDP datagram the tunnel produced: apps saw a dead
+  connection while proxy ping stayed green. Fixed in `IpPacket.transportChecksum()`; the test helper
+  duplicated the same bug and is now independent, plus fixed-value RFC 1071 vectors guard it.
+- **Selected apps showed as a bare count** ("N apps") instead of their names. Entry summaries and
+  the entry editor now resolve package names to app labels (falling back to the package name for
+  uninstalled apps).
+
+### Changed — rules are now called routes, everywhere
+- UI text (en/fa), resource keys, Kotlin types (`RouteEntry`, `RoutesScreen`, `RouteDetailScreen`,
+  `Screen.Routes`), DAO methods and the database tables (`routes`, `route_entries`).
+- Database v4: `ALTER TABLE ... RENAME` — every existing proxy, route and entry is preserved.
+- **Priority is still there** (drag to reorder): it only matters when one connection matches more
+  than one route; disjoint routes run independently in parallel.
+
 ## [0.4.0] — 2026-12-11
 
 ### Changed — rules first

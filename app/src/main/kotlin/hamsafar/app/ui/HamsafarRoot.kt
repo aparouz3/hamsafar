@@ -72,8 +72,8 @@ import java.util.UUID
 
 private sealed interface Screen {
     data object Home : Screen
-    data object Rules : Screen
-    data class RuleDetail(val ruleId: String) : Screen
+    data object Routes : Screen
+    data class RouteDetail(val routeId: String) : Screen
     data object Proxies : Screen
     data class ProxyEdit(val profile: ProxyProfile?) : Screen
     data object Global : Screen
@@ -85,9 +85,9 @@ private sealed interface Screen {
 /** Parent screen for the hardware back button; null means "exit". */
 private fun parentOf(screen: Screen): Screen? = when (screen) {
     Screen.Home -> null
-    Screen.Rules, Screen.Proxies, Screen.Global, Screen.Overview, Screen.Settings, Screen.Permissions -> Screen.Home
-    is Screen.RuleDetail -> Screen.Rules
-    is Screen.ProxyEdit -> if (screen.profile == null) Screen.Proxies else Screen.RuleDetail(screen.profile.id)
+    Screen.Routes, Screen.Proxies, Screen.Global, Screen.Overview, Screen.Settings, Screen.Permissions -> Screen.Home
+    is Screen.RouteDetail -> Screen.Routes
+    is Screen.ProxyEdit -> if (screen.profile == null) Screen.Proxies else Screen.RouteDetail(screen.profile.id)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -123,7 +123,7 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
 
     when (val s = screen) {
         Screen.Home -> HomeScreen(
-            onRules = { screen = Screen.Rules },
+            onRoutes = { screen = Screen.Routes },
             onProxies = { screen = Screen.Proxies },
             onGlobal = { screen = Screen.Global },
             onOverview = { screen = Screen.Overview },
@@ -132,23 +132,23 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
             onToggleVpn = onToggleVpn
         )
 
-        Screen.Rules -> RulesScreen(
+        Screen.Routes -> RoutesScreen(
             onBack = { screen = Screen.Home },
-            onEditRule = { screen = Screen.RuleDetail(it) },
+            onEditRoute = { screen = Screen.RouteDetail(it) },
             onOpenProxies = { screen = Screen.Proxies },
             onOpenOverview = { screen = Screen.Overview }
         )
 
-        is Screen.RuleDetail -> RuleDetailScreen(
-            ruleId = s.ruleId,
-            onBack = { screen = Screen.Rules },
+        is Screen.RouteDetail -> RouteDetailScreen(
+            routeId = s.routeId,
+            onBack = { screen = Screen.Routes },
             onEditProxy = { screen = Screen.ProxyEdit(it) }
         )
 
         Screen.Proxies -> ProxiesScreen(
             onBack = { screen = Screen.Home },
             onEditProxy = { screen = Screen.ProxyEdit(it) },
-            onOpenRules = { screen = Screen.Rules }
+            onOpenRoutes = { screen = Screen.Routes }
         )
 
         is Screen.ProxyEdit -> ProxyEditScreen(
@@ -186,7 +186,7 @@ private fun restartTunnelIfRunning(context: Context) {
 
 @Composable
 private fun HomeScreen(
-    onRules: () -> Unit,
+    onRoutes: () -> Unit,
     onProxies: () -> Unit,
     onGlobal: () -> Unit,
     onOverview: () -> Unit,
@@ -239,8 +239,8 @@ private fun HomeScreen(
                 )
             }
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = onRules, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.rules_title))
+            OutlinedButton(onClick = onRoutes, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.routes_title))
             }
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onProxies, modifier = Modifier.fillMaxWidth()) {
@@ -396,7 +396,7 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                         confirmButton = {
                             TextButton(onClick = {
                                 scope.launch {
-                                    // Rules must never keep pointing at a
+                                    // Routes must never keep pointing at a
                                     // proxy that no longer exists.
                                     container.routes.deleteTargeting(initial.id)
                                     container.proxies.delete(initial.id)

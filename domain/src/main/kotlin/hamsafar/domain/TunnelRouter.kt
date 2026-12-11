@@ -4,7 +4,7 @@ package hamsafar.domain
  * One compiled entry: conditions parsed once so [matches] stays allocation
  * light on the per-flow path.
  */
-class CompiledRuleEntry(val entry: RuleEntry) {
+class CompiledRouteEntry(val entry: RouteEntry) {
 
     private val targets: List<IpTarget> = entry.targets.mapNotNull { IpTarget.parse(it) }
     private val ports: PortSet? =
@@ -45,7 +45,7 @@ enum class OverviewScope { GLOBAL, INCLUDE, EXCLUDE, DEFAULT }
 data class OverviewRow(
     val scope: OverviewScope,
     val routeId: String?,
-    val entry: RuleEntry?
+    val entry: RouteEntry?
 )
 
 /**
@@ -60,22 +60,22 @@ data class OverviewRow(
  */
 class TunnelRouter(
     routes: List<TunnelRoute>,
-    globalExclusions: List<RuleEntry> = emptyList(),
+    globalExclusions: List<RouteEntry> = emptyList(),
     private val defaultAction: RouteDecision = RouteDecision.Direct
 ) {
 
     private class CompiledRoute(
         val route: TunnelRoute,
-        val includes: List<CompiledRuleEntry>,
-        val excludes: List<CompiledRuleEntry>
+        val includes: List<CompiledRouteEntry>,
+        val excludes: List<CompiledRouteEntry>
     )
 
-    private val globals: List<CompiledRuleEntry> = globalExclusions.map { CompiledRuleEntry(it) }
+    private val globals: List<CompiledRouteEntry> = globalExclusions.map { CompiledRouteEntry(it) }
     private val compiled: List<CompiledRoute> = routes.filter { it.enabled }.map { route ->
         CompiledRoute(
             route = route,
-            includes = route.includes.map { CompiledRuleEntry(it) },
-            excludes = route.excludes.map { CompiledRuleEntry(it) }
+            includes = route.includes.map { CompiledRouteEntry(it) },
+            excludes = route.excludes.map { CompiledRouteEntry(it) }
         )
     }
 
@@ -137,7 +137,7 @@ class TunnelRouter(
         globals.asSequence().filter { it.entry.isAppOnly }
             .flatMap { it.entry.apps.asSequence() }.toSet()
 
-    private fun covers(outer: RuleEntry, inner: RuleEntry): Boolean {
+    private fun covers(outer: RouteEntry, inner: RouteEntry): Boolean {
         if (!outer.enabled || !inner.enabled) return false
         if (sameConditions(outer, inner)) return true
         if (outer.isCatchAll) return true
@@ -147,7 +147,7 @@ class TunnelRouter(
         return outer.apps.containsAll(inner.apps)
     }
 
-    private fun sameConditions(a: RuleEntry, b: RuleEntry): Boolean =
+    private fun sameConditions(a: RouteEntry, b: RouteEntry): Boolean =
         a.apps.toSet() == b.apps.toSet() &&
             a.domains.map { DomainMatcher.normalize(it) }.toSet() ==
             b.domains.map { DomainMatcher.normalize(it) }.toSet() &&

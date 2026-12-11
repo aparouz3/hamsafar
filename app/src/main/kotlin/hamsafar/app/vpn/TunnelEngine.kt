@@ -265,7 +265,7 @@ class TunnelEngine(
             log(
                 "decide ${flow.dstIp}:${flow.dstPort} -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
-                    (explained.matchedEntryId?.let { " rule=$it" } ?: "") +
+                    (explained.matchedEntryId?.let { " route=$it" } ?: "") +
                     (if (explained.globalExclusion) " global-exclusion" else "")
             )
             when (val decision = explained.decision) {

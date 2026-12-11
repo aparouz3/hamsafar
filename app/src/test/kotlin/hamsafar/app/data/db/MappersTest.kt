@@ -4,7 +4,7 @@ import hamsafar.domain.FlowInfo
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
 import hamsafar.domain.RouteKind
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +34,7 @@ class MappersTest {
             id = "p1",
             kind = RouteKind.PROXY,
             includes = listOf(
-                RuleEntry(
+                RouteEntry(
                     id = "i1",
                     apps = listOf("com.a"),
                     domains = listOf("example.com"),
@@ -43,7 +43,7 @@ class MappersTest {
                     protocols = setOf(FlowInfo.Protocol.TCP)
                 )
             ),
-            excludes = listOf(RuleEntry(id = "e1", domains = listOf("ads.example")), RuleEntry(id = "e2")),
+            excludes = listOf(RouteEntry(id = "e1", domains = listOf("ads.example")), RouteEntry(id = "e2")),
             enabled = false
         )
         val parts = route.toEntities(position = 3)
@@ -65,7 +65,7 @@ class MappersTest {
         val parts = TunnelRoute(
             "p",
             RouteKind.DIRECT,
-            includes = listOf(RuleEntry("a"), RuleEntry("b"), RuleEntry("c"))
+            includes = listOf(RouteEntry("a"), RouteEntry("b"), RouteEntry("c"))
         ).toEntities(0)
         val back = (parts.first() as RouteEntity).toDomain(parts.drop(1).filterIsInstance<RouteEntryEntity>())
         assertEquals(listOf("a", "b", "c"), back.includes.map { it.id })
@@ -73,7 +73,7 @@ class MappersTest {
 
     @Test
     fun globalExclusionRoundTrip() {
-        val entry = RuleEntry(id = "g1", domains = listOf("lan"), apps = listOf("com.b"))
+        val entry = RouteEntry(id = "g1", domains = listOf("lan"), apps = listOf("com.b"))
         val entity = entry.toGlobalEntity(2)
         assertEquals(2, entity.position)
         assertEquals(entry, entity.toDomain())

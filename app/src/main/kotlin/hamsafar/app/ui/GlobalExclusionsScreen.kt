@@ -40,7 +40,7 @@ import hamsafar.app.R
 import hamsafar.domain.AppSettings
 import hamsafar.domain.LanBypass
 import hamsafar.domain.OverviewScope
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.launch
 
@@ -61,9 +61,10 @@ fun GlobalExclusionsScreen(onBack: () -> Unit, onReconnect: () -> Unit) {
     var editorOpen by remember { mutableStateOf(false) }
     var reconnectPrompt by remember { mutableStateOf(false) }
     val res = context.resources
-    val appsLabel: (Int) -> String = { res.getString(R.string.rule_app_count, it) }
+    val appName = remember(context) { appNameResolver(context) }
+    val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
 
-    fun save(list: List<RuleEntry>) {
+    fun save(list: List<RouteEntry>) {
         scope.launch {
             container.globalExclusions.replaceAll(list)
             reconnectPrompt = true
@@ -89,7 +90,7 @@ fun GlobalExclusionsScreen(onBack: () -> Unit, onReconnect: () -> Unit) {
                 entries.forEach { entry ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(UiFormat.entrySummary(entry, appsLabel))
+                            Text(UiFormat.entrySummary(entry, appName, moreLabel = more))
                             if (!entry.enabled) {
                                 Text(
                                     stringResource(R.string.entry_disabled_short),
@@ -174,7 +175,7 @@ fun GlobalExclusionsScreen(onBack: () -> Unit, onReconnect: () -> Unit) {
     }
 }
 
-/** Read-only dump of every rule in evaluation order, for debugging. */
+/** Read-only dump of every route in evaluation order, for debugging. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OverviewScreen(onBack: () -> Unit) {
@@ -185,7 +186,8 @@ fun OverviewScreen(onBack: () -> Unit) {
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val res = context.resources
-    val appsLabel: (Int) -> String = { res.getString(R.string.rule_app_count, it) }
+    val appName = remember(context) { appNameResolver(context) }
+    val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
 
     val router = TunnelRouter(
         routes = routes,
@@ -193,7 +195,7 @@ fun OverviewScreen(onBack: () -> Unit) {
         defaultAction = settings.defaultAction()
     )
     val shadowed = router.shadowedIncludeIds()
-    val titles = routes.associate { it.id to ruleTitle(it, proxies) }
+    val titles = routes.associate { it.id to routeTitle(it, proxies) }
 
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.overview_title), onBack) }) { padding ->
         Column(
@@ -222,7 +224,7 @@ fun OverviewScreen(onBack: () -> Unit) {
                 }
                 val entry = row.entry
                 if (entry != null) {
-                    Text("• " + UiFormat.entrySummary(entry, appsLabel))
+                    Text("• " + UiFormat.entrySummary(entry, appName, moreLabel = more))
                     if (entry.id in shadowed) {
                         Text(
                             stringResource(R.string.entry_shadowed),

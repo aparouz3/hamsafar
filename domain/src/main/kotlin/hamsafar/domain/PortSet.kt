@@ -7,7 +7,7 @@ package hamsafar.domain
  *  - "443"        single port
  *  - "8000-8100"  inclusive range
  *
- * Invalid specs make [parse] return null; callers surface that via RuleValidator.
+ * Invalid specs make [parse] return null; callers surface that via the entry validator.
  */
 class PortSet private constructor(private val ranges: List<IntRange>) {
 

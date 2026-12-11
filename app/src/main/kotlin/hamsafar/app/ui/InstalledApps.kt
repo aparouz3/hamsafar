@@ -96,6 +96,22 @@ private suspend fun loadRaw(context: Context, includeSystem: Boolean): Pair<List
         raw to diag
     }
 
+/**
+ * packageName -> display name, using a single PackageManager pass. Uninstalled
+ * apps keep their package name so a stale pick stays identifiable and editable.
+ */
+fun appNameResolver(context: Context): (String) -> String {
+    val names = HashMap<String, String>()
+    runCatching { context.packageManager.getInstalledApplications(0) }
+        .getOrDefault(emptyList())
+        .forEach { info ->
+            val label = runCatching { context.packageManager.getApplicationLabel(info).toString() }
+                .getOrNull()?.takeIf { it.isNotBlank() }
+            if (label != null && label != info.packageName) names[info.packageName] = label
+        }
+    return { pkg -> names[pkg] ?: pkg }
+}
+
 /** Installed apps for the picker. IO + icon decode happen off the main thread. */
 suspend fun loadInstalledApps(context: Context, includeSystem: Boolean): List<AppEntry> {
     val (raw, _) = loadRaw(context, includeSystem)

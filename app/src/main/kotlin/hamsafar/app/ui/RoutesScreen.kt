@@ -65,7 +65,7 @@ import hamsafar.domain.PortSpec
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.RouteIds
 import hamsafar.domain.RouteKind
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
 import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.launch
@@ -73,15 +73,15 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * The rule list, evaluated top to bottom: the first enabled rule whose
+ * The route list, evaluated top to bottom: the first enabled route whose
  * include matches (and whose excludes do not) decides the target. Long-press
  * a row to drag it; ↑/↓ move a row one step.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RulesScreen(
+fun RoutesScreen(
     onBack: () -> Unit,
-    onEditRule: (String) -> Unit,
+    onEditRoute: (String) -> Unit,
     onOpenProxies: () -> Unit,
     onOpenOverview: () -> Unit
 ) {
@@ -94,9 +94,9 @@ fun RulesScreen(
     var dragging by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
     val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
-    var showNewRule by remember { mutableStateOf(false) }
+    var showNewRoute by remember { mutableStateOf(false) }
 
-    // DIRECT/BLOCK are built-in containers and always exist; proxy rules are
+    // DIRECT/BLOCK are built-in containers and always exist; proxy routes are
     // created by the user.
     LaunchedEffect(routes) {
         val have = routes.map { it.id }.toSet()
@@ -117,10 +117,10 @@ fun RulesScreen(
     }
 
     Scaffold(
-        topBar = { HamsafarTopBar(stringResource(R.string.rules_title), onBack) },
+        topBar = { HamsafarTopBar(stringResource(R.string.routes_title), onBack) },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showNewRule = true }) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.rule_add))
+            FloatingActionButton(onClick = { showNewRoute = true }) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.route_add))
             }
         }
     ) { padding ->
@@ -131,7 +131,7 @@ fun RulesScreen(
                 .padding(horizontal = 12.dp)
         ) {
             Text(
-                stringResource(R.string.rules_priority_hint),
+                stringResource(R.string.routes_priority_hint),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 8.dp)
             )
@@ -144,7 +144,7 @@ fun RulesScreen(
                 }
             }
             if (routes.isEmpty()) {
-                Text(stringResource(R.string.rules_empty), modifier = Modifier.padding(top = 24.dp))
+                Text(stringResource(R.string.routes_empty), modifier = Modifier.padding(top = 24.dp))
             } else {
                 LazyColumn {
                     items(routes, key = { it.id }) { route ->
@@ -156,13 +156,13 @@ fun RulesScreen(
                                 .height(96.dp)
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
-                                .clickable { onEditRule(route.id) }
+                                .clickable { onEditRoute(route.id) }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 Icons.Filled.Menu,
-                                contentDescription = stringResource(R.string.rules_priority_hint),
+                                contentDescription = stringResource(R.string.routes_priority_hint),
                                 modifier = Modifier.pointerInput(routes, index) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { dragging = index; dragOffset = 0f },
@@ -184,11 +184,11 @@ fun RulesScreen(
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    ruleTitle(route, proxies),
+                                    routeTitle(route, proxies),
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    ruleTargetLabel(route, proxies) + " · " +
+                                    routeTargetLabel(route, proxies) + " · " +
                                         stringResource(R.string.route_include) + ": " + route.includes.size +
                                         " · " + stringResource(R.string.route_exclude) + ": " + route.excludes.size,
                                     style = MaterialTheme.typography.bodySmall
@@ -217,29 +217,29 @@ fun RulesScreen(
         }
     }
 
-    if (showNewRule) {
-        NewRuleDialog(
+    if (showNewRoute) {
+        NewRouteDialog(
             proxies = proxies,
-            onDismiss = { showNewRule = false },
-            onCreate = { rule ->
-                showNewRule = false
+            onDismiss = { showNewRoute = false },
+            onCreate = { route ->
+                showNewRoute = false
                 scope.launch {
-                    container.routes.upsert(rule)
-                    onEditRule(rule.id)
+                    container.routes.upsert(route)
+                    onEditRoute(route.id)
                 }
             }
         )
     }
 }
 
-/** Rule display name: user name, else the proxy it targets, else DIRECT/BLOCK. */
+/** Route display name: user name, else the proxy it targets, else DIRECT/BLOCK. */
 @Composable
-internal fun ruleTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String =
-    UiFormat.ruleTitle(route, proxies) ?: route.id
+internal fun routeTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String =
+    UiFormat.routeTitle(route, proxies) ?: route.id
 
-/** Where this rule sends traffic, localized. */
+/** Where this route sends traffic, localized. */
 @Composable
-internal fun ruleTargetLabel(route: TunnelRoute, proxies: List<ProxyProfile>): String = when (route.kind) {
+internal fun routeTargetLabel(route: TunnelRoute, proxies: List<ProxyProfile>): String = when (route.kind) {
     RouteKind.DIRECT -> stringResource(R.string.route_builtin_direct)
     RouteKind.BLOCK -> stringResource(R.string.route_builtin_block)
     RouteKind.PROXY -> proxies.firstOrNull { it.id == route.target }?.name
@@ -247,11 +247,11 @@ internal fun ruleTargetLabel(route: TunnelRoute, proxies: List<ProxyProfile>): S
 }
 
 /**
- * Name + target for a new rule. Target is a proxy, or DIRECT/BLOCK. The rule
+ * Name + target for a new route. Target is a proxy, or DIRECT/BLOCK. The rule
  * starts with no entries, which matches nothing until the user adds one.
  */
 @Composable
-private fun NewRuleDialog(
+private fun NewRouteDialog(
     proxies: List<ProxyProfile>,
     onDismiss: () -> Unit,
     onCreate: (TunnelRoute) -> Unit
@@ -261,8 +261,8 @@ private fun NewRuleDialog(
     var proxyId by remember { mutableStateOf(proxies.firstOrNull()?.id) }
     var expanded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val errName = stringResource(R.string.rule_name_required)
-    val errProxy = stringResource(R.string.rule_proxy_required)
+    val errName = stringResource(R.string.route_name_required)
+    val errProxy = stringResource(R.string.route_proxy_required)
 
     fun targetName(): String = when (targetKind) {
         RouteKind.DIRECT -> "DIRECT"
@@ -274,20 +274,20 @@ private fun NewRuleDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.rule_new_title)) },
+        title = { Text(stringResource(R.string.route_new_title)) },
         text = {
             Column {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.rule_name_label)) },
+                    label = { Text(stringResource(R.string.route_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(12.dp))
                 Box {
                     OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.rule_target_label) + ": " + targetName())
+                        Text(stringResource(R.string.route_target_label) + ": " + targetName())
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         proxies.forEach { p ->
@@ -343,9 +343,9 @@ private fun NewRuleDialog(
     )
 }
 
-/** Rule detail: name, target, include list, exclude list. */
+/** Route detail: name, target, include list, exclude list. */
 @Composable
-fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProfile) -> Unit) {
+fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyProfile) -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
     // Null until Room's first emission: closing on the initial empty list
@@ -356,15 +356,15 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
     val routes = loadedRoutes.orEmpty()
-    val route = routes.firstOrNull { it.id == ruleId }
+    val route = routes.firstOrNull { it.id == routeId }
     val shadowed = TunnelRouter(
         routes = routes,
         globalExclusions = globals + if (settings.lanBypass) LanBypass.entries() else emptyList(),
         defaultAction = settings.defaultAction()
     ).shadowedIncludeIds()
 
-    var editing by remember { mutableStateOf<Pair<Boolean, RuleEntry?>?>(null) } // (isExclude, entry)
-    var nameText by remember(ruleId) { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Pair<Boolean, RouteEntry?>?>(null) } // (isExclude, entry)
+    var nameText by remember(routeId) { mutableStateOf<String?>(null) }
     var targetExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -381,7 +381,7 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
     val name = nameText ?: route.name
 
     Scaffold(
-        topBar = { HamsafarTopBar(ruleTitle(route, proxies), onBack) }
+        topBar = { HamsafarTopBar(routeTitle(route, proxies), onBack) }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -394,7 +394,7 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
                 OutlinedTextField(
                     value = name,
                     onValueChange = { nameText = it },
-                    label = { Text(stringResource(R.string.rule_name_label)) },
+                    label = { Text(stringResource(R.string.route_name_label)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -409,10 +409,10 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
             }
 
             Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.rule_target_label), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.route_target_label), style = MaterialTheme.typography.titleSmall)
             Box {
                 OutlinedButton(onClick = { targetExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(ruleTargetLabel(route, proxies))
+                    Text(routeTargetLabel(route, proxies))
                 }
                 DropdownMenu(expanded = targetExpanded, onDismissRequest = { targetExpanded = false }) {
                     proxies.forEach { p ->
@@ -455,7 +455,7 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
                 Spacer(Modifier.height(12.dp))
                 if (profile == null) {
                     Text(
-                        stringResource(R.string.rule_target_missing),
+                        stringResource(R.string.route_target_missing),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -540,7 +540,7 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
             OutlinedButton(
                 onClick = { confirmDelete = true },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.rule_delete)) }
+            ) { Text(stringResource(R.string.route_delete)) }
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -548,8 +548,8 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.rule_delete_title)) },
-            text = { Text(stringResource(R.string.rule_delete_text)) },
+            title = { Text(stringResource(R.string.route_delete_title)) },
+            text = { Text(stringResource(R.string.route_delete_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -593,9 +593,9 @@ fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProf
 private fun EntrySection(
     title: String,
     empty: String,
-    entries: List<RuleEntry>,
-    onToggle: (RuleEntry, Boolean) -> Unit,
-    onDelete: (RuleEntry) -> Unit,
+    entries: List<RouteEntry>,
+    onToggle: (RouteEntry, Boolean) -> Unit,
+    onDelete: (RouteEntry) -> Unit,
     onAdd: () -> Unit,
     shadowed: Set<String> = emptySet()
 ) {
@@ -607,12 +607,14 @@ private fun EntrySection(
         Text(empty, style = MaterialTheme.typography.bodySmall)
     } else {
         val res = LocalContext.current.resources
-        val appsLabel: (Int) -> String = { res.getString(R.string.rule_app_count, it) }
+        val context = LocalContext.current
+        val appName = remember(context) { appNameResolver(context) }
+        val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
         entries.forEach { entry ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        UiFormat.entrySummary(entry, appsLabel),
+                        UiFormat.entrySummary(entry, appName, moreLabel = more),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (!entry.enabled) {
@@ -646,9 +648,9 @@ private fun EntrySection(
  */
 @Composable
 fun EntryEditorDialog(
-    initial: RuleEntry?,
+    initial: RouteEntry?,
     onDismiss: () -> Unit,
-    onConfirm: (List<RuleEntry>) -> Unit
+    onConfirm: (List<RouteEntry>) -> Unit
 ) {
     var domainsText by remember { mutableStateOf(initial?.domains?.joinToString("\n") ?: "") }
     var targetsText by remember { mutableStateOf(initial?.targets?.joinToString("\n") ?: "") }
@@ -659,6 +661,8 @@ fun EntryEditorDialog(
     var pickerOpen by remember { mutableStateOf(false) }
     var errors by remember { mutableStateOf(emptyList<String>()) }
 
+    val context = LocalContext.current
+    val appName = remember(context) { appNameResolver(context) }
     val errDomain = stringResource(R.string.entry_invalid_domain)
     val errTarget = stringResource(R.string.entry_invalid_target)
     val errPort = stringResource(R.string.entry_invalid_port)
@@ -702,8 +706,13 @@ fun EntryEditorDialog(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        stringResource(R.string.rule_apps_count, apps.size),
-                        modifier = Modifier.weight(1f)
+                        if (apps.isEmpty()) {
+                            stringResource(R.string.route_apps_count, 0)
+                        } else {
+                            apps.sortedBy { appName(it) }.joinToString(", ") { appName(it) }
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedButton(onClick = { pickerOpen = true }) {
                         Text(stringResource(R.string.app_picker_choose))
@@ -734,7 +743,7 @@ fun EntryEditorDialog(
                 }
 
                 val bulk = listOf(domains, targets, ports).count { it.size > 1 } == 1
-                val base = RuleEntry(
+                val base = RouteEntry(
                     id = initial?.id ?: UUID.randomUUID().toString(),
                     enabled = initial?.enabled ?: true,
                     apps = apps.toList().sorted(),

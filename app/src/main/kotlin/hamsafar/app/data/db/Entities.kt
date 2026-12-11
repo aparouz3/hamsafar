@@ -22,11 +22,11 @@ data class ProxyEntity(
 )
 
 /**
- * One routing rule. [target] is a proxy id for PROXY rules, or DIRECT/BLOCK.
+ * One route. [target] is a proxy id for PROXY routes, or DIRECT/BLOCK.
  * Keys in [RouteEntryEntity] reference a rule by its own id, so several rules
  * can share one proxy.
  */
-@Entity(tableName = "rules")
+@Entity(tableName = "routes")
 data class RouteEntity(
     @PrimaryKey val id: String,
     val name: String,
@@ -36,8 +36,8 @@ data class RouteEntity(
     val enabled: Boolean
 )
 
-/** One include/exclude entry belonging to a rule. [listType] is INCLUDE or EXCLUDE. */
-@Entity(tableName = "rule_entries")
+/** One include/exclude entry belonging to a route. [listType] is INCLUDE or EXCLUDE. */
+@Entity(tableName = "route_entries")
 data class RouteEntryEntity(
     @PrimaryKey val id: String,
     val routeId: String,
@@ -51,7 +51,7 @@ data class RouteEntryEntity(
     val protocols: String
 )
 
-/** Rule that excludes traffic from the whole tunnel; matches go DIRECT. */
+/** Route that excludes traffic from the whole tunnel; matches go DIRECT. */
 @Entity(tableName = "global_exclusions")
 data class GlobalExclusionEntity(
     @PrimaryKey val id: String,

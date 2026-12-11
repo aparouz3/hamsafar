@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import hamsafar.domain.LegacyMigration
 import hamsafar.domain.LegacyRule
 import hamsafar.domain.FlowInfo
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
 
 @Database(
@@ -19,7 +19,7 @@ import hamsafar.domain.TunnelRoute
         RouteEntryEntity::class,
         GlobalExclusionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class HamsafarDatabase : RoomDatabase() {
@@ -32,8 +32,20 @@ abstract class HamsafarDatabase : RoomDatabase() {
 
         fun build(context: Context): HamsafarDatabase =
             Room.databaseBuilder(context.applicationContext, HamsafarDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
+
+        /**
+         * v3 named the two tables `rules` / `rule_entries`; v0.4.1 speaks of
+         * routes everywhere, so v4 renames them back. ALTER TABLE ... RENAME
+         * keeps every row, column and type untouched.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `rules` RENAME TO `routes`")
+                db.execSQL("ALTER TABLE `rule_entries` RENAME TO `route_entries`")
+            }
+        }
 
         /**
          * v2 routes belonged to proxies (id == proxy id, one per proxy).
@@ -120,7 +132,7 @@ abstract class HamsafarDatabase : RoomDatabase() {
             }
 
             private fun writeEntries(db: SupportSQLiteDatabase, route: TunnelRoute) {
-                fun write(listType: String, list: List<RuleEntry>) = list.forEachIndexed { index, e ->
+                fun write(listType: String, list: List<RouteEntry>) = list.forEachIndexed { index, e ->
                     db.execSQL(
                         "INSERT OR REPLACE INTO route_entries (id, routeId, listType, enabled, position, " +
                             "apps, domains, targets, ports, protocols) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

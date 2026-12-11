@@ -4,7 +4,7 @@ import hamsafar.domain.FlowInfo
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
 import hamsafar.domain.RouteKind
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
 
 // ---- list encoding ----------------------------------------------------------
@@ -34,8 +34,8 @@ internal const val LIST_EXCLUDE = "EXCLUDE"
 
 fun RouteEntity.toDomain(entries: List<RouteEntryEntity>): TunnelRoute {
     fun typed(type: String) = entries
-        // Only this rule's entries: without the id filter every rule showed
-        // every entry of every other rule (all lists looked identical).
+        // Only this route's entries: without the id filter every route showed
+        // every entry of every other route (all lists looked identical).
         .filter { it.routeId == id && it.listType == type }
         .sortedBy { it.position }
         .map { it.toDomain() }
@@ -50,7 +50,7 @@ fun RouteEntity.toDomain(entries: List<RouteEntryEntity>): TunnelRoute {
     )
 }
 
-fun RouteEntryEntity.toDomain(): RuleEntry = RuleEntry(
+fun RouteEntryEntity.toDomain(): RouteEntry = RouteEntry(
     id = id,
     enabled = enabled,
     apps = decodeList(apps),
@@ -61,7 +61,7 @@ fun RouteEntryEntity.toDomain(): RuleEntry = RuleEntry(
 )
 
 fun TunnelRoute.toEntities(position: Int): List<Any> {
-    fun rows(listType: String, list: List<RuleEntry>) = list.mapIndexed { index, entry ->
+    fun rows(listType: String, list: List<RouteEntry>) = list.mapIndexed { index, entry ->
         RouteEntryEntity(
             id = entry.id,
             routeId = id,
@@ -88,7 +88,7 @@ fun TunnelRoute.toEntities(position: Int): List<Any> {
 
 // ---- global exclusions ------------------------------------------------------
 
-fun GlobalExclusionEntity.toDomain(): RuleEntry = RuleEntry(
+fun GlobalExclusionEntity.toDomain(): RouteEntry = RouteEntry(
     id = id,
     enabled = enabled,
     apps = decodeList(apps),
@@ -98,7 +98,7 @@ fun GlobalExclusionEntity.toDomain(): RuleEntry = RuleEntry(
     protocols = decodeProtocols(protocols)
 )
 
-fun RuleEntry.toGlobalEntity(position: Int): GlobalExclusionEntity = GlobalExclusionEntity(
+fun RouteEntry.toGlobalEntity(position: Int): GlobalExclusionEntity = GlobalExclusionEntity(
     id = id,
     enabled = enabled,
     position = position,

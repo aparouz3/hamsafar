@@ -252,9 +252,15 @@ object IpPacket {
         off: Int,
         len: Int
     ): Int {
+        // Pseudo-header: src words, dst words, zero+protocol word, length word.
+        // Summed as 16-bit words — summing address *bytes* instead produces a
+        // checksum the kernel rejects and every packet is silently dropped.
         var initial = 0L
-        for (b in ipv4Bytes(srcIp)) initial += b.toInt() and 0xFF
-        for (b in ipv4Bytes(dstIp)) initial += b.toInt() and 0xFF
+        for (ip in listOf(srcIp, dstIp)) {
+            val b = ipv4Bytes(ip)
+            initial += ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)
+            initial += ((b[2].toInt() and 0xFF) shl 8) or (b[3].toInt() and 0xFF)
+        }
         initial += protocol.toLong()
         initial += len.toLong()
         return checksum(p, off, len, initial)

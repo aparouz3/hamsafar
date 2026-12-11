@@ -6,7 +6,7 @@ import hamsafar.domain.LanBypass
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.RouteDecision
 import hamsafar.domain.RouteExplanation
-import hamsafar.domain.RuleEntry
+import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
 import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.flowOn
 class RoutingSnapshot(
     val routes: List<TunnelRoute>,
     val proxies: Map<String, ProxyProfile>,
-    val globalExclusions: List<RuleEntry>,
+    val globalExclusions: List<RouteEntry>,
     val settings: AppSettings
 ) {
     private val router = TunnelRouter(

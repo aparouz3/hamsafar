@@ -26,13 +26,13 @@ data class ExportV2(
     val version: Int = 2,
     val proxies: List<ProxyProfile> = emptyList(),
     val routes: List<TunnelRoute> = emptyList(),
-    val globalExclusions: List<RuleEntry> = emptyList()
+    val globalExclusions: List<RouteEntry> = emptyList()
 )
 
 data class ImportResult(
     val proxies: List<ProxyProfile>,
     val routes: List<TunnelRoute>,
-    val globalExclusions: List<RuleEntry>,
+    val globalExclusions: List<RouteEntry>,
     val fromVersion: Int,
     val warnings: List<String> = emptyList()
 )
@@ -52,7 +52,7 @@ object ExportCodec {
     fun export(
         proxies: List<ProxyProfile>,
         routes: List<TunnelRoute>,
-        globalExclusions: List<RuleEntry>
+        globalExclusions: List<RouteEntry>
     ): String = json.encodeToString(
         ExportV2.serializer(),
         ExportV2(proxies = proxies, routes = routes, globalExclusions = globalExclusions)

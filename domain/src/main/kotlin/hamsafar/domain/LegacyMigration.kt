@@ -42,14 +42,14 @@ object LegacyMigration {
 
     fun migrate(rules: List<LegacyRule>, proxyIdsInOrder: List<String>): MigrationResult {
         val warnings = ArrayList<String>()
-        val includes = LinkedHashMap<String, MutableList<RuleEntry>>()
+        val includes = LinkedHashMap<String, MutableList<RouteEntry>>()
         for (id in proxyIdsInOrder) includes[id] = ArrayList()
         includes[RouteIds.DIRECT] = ArrayList()
         includes[RouteIds.BLOCK] = ArrayList()
 
         val ordered = rules.sortedWith(compareBy({ it.position }, { it.id }))
         for (rule in ordered) {
-            val entry = RuleEntry(
+            val entry = RouteEntry(
                 id = rule.id,
                 enabled = rule.enabled,
                 apps = rule.apps,

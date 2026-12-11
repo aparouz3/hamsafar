@@ -53,14 +53,14 @@ import kotlinx.coroutines.sync.withPermit
 
 /**
  * Proxy connections only. Which traffic uses which proxy is decided by the
- * rules screen; here the user adds, edits, enables and pings profiles.
+ * routes screen; here the user adds, edits, enables and pings profiles.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProxiesScreen(
     onBack: () -> Unit,
     onEditProxy: (ProxyProfile?) -> Unit,
-    onOpenRules: () -> Unit
+    onOpenRoutes: () -> Unit
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
@@ -112,8 +112,8 @@ fun ProxiesScreen(
                     onClick = { pingProfiles(proxies.filter { it.enabled }) },
                     enabled = proxies.isNotEmpty()
                 ) { Text(stringResource(R.string.ping_all)) }
-                TextButton(onClick = onOpenRules) {
-                    Text(stringResource(R.string.rules_title))
+                TextButton(onClick = onOpenRoutes) {
+                    Text(stringResource(R.string.routes_title))
                 }
             }
             if (proxies.isEmpty()) {
