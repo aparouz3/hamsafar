@@ -154,6 +154,15 @@ class HamsafarVpnService : VpnService() {
             .setMtu(TunnelEngine.MTU)
             .addAddress(TUN_ADDRESS, 32)
             .addRoute("0.0.0.0", 0)
+            // Block the IPv6 leak: without a v6 route, v6 DNS/QUIC bypasses the
+            // tunnel entirely and apps learn ISP-filtered addresses. The ULA
+            // address + fake DNS server here pull v6 DNS/AAAA into the TUN,
+            // where IpPacket drops non-IPv4 packets, so apps fall back to the
+            // fake-IPv4 answers instead of hanging on filtered v6. No v6 DNS
+            // server is advertised: the data plane is IPv4-only, so DNS stays
+            // on FAKE_DNS_ADDRESS and never leaves as unroutable v6.
+            .addAddress("fd00:1::1", 64)
+            .addRoute("::", 0)
             .addDnsServer(FAKE_DNS_ADDRESS)
             .addDisallowedApplication(packageName)
         excludedApps.forEach { pkg ->

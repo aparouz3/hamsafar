@@ -156,6 +156,14 @@ class TunnelEngine(
         return s
     }
 
+    /**
+     * ISP DNS-poison sinkholes (10.10.34.x on Iranian networks) have no route
+     * and only waste the 15 s connect timeout per flow. RST immediately so
+     * apps retry against the fake-DNS answers instead of hanging. Traffic to
+     * this range is never legitimate.
+     */
+    private fun isSinkholeAddress(ip: String): Boolean = ip.startsWith("10.10.34.")
+
     /** Connects to [profile] and completes the SOCKS5/HTTP handshake. */
     private fun openViaProxy(
         profile: ProxyProfile,
@@ -290,7 +298,13 @@ class TunnelEngine(
         val dg = IpPacket.udp(p) ?: return
         val payload = buf.copyOfRange(dg.payloadOffset, dg.payloadOffset + dg.payloadLength)
 
-        if (p.dstIp == fakeDnsAddress && dg.dstPort == 53) {
+        if (dg.dstPort == 53) {
+            // Any plaintext DNS inside the tunnel goes through the fake
+            // resolver. Apps that resolve through the underlying network's
+            // DNS (192.168.x.1, pre-configured 8.8.8.8, stuck resolver state)
+            // would otherwise get filtered answers — on Iranian ISPs
+            // blocked domains resolve to the 10.10.34.x sinkhole — and then
+            // hang dialing dead IPs.
             answerDns(p, dg, payload, buf)
             return
         }
@@ -391,6 +405,12 @@ class TunnelEngine(
                     (if (explained.globalExclusion) " global-exclusion" else "") +
                     (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?")
             )
+            if (isSinkholeAddress(key.dstIp)) {
+                log("drop suspect sinkhole flow ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                sendRstToClient()
+                finishQuietly()
+                return
+            }
             if (key.dstIp == fakeDnsAddress && key.dstPort != 53) {
                 log("drop non-dns traffic to fake dns ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
                 sendRstToClient()
@@ -593,6 +613,11 @@ class TunnelEngine(
         private var loggedResolveFail = false
 
         fun start(firstPayload: ByteArray) {
+            if (isSinkholeAddress(key.dstIp)) {
+                log("drop suspect sinkhole udp ${key.dstIp}:${key.dstPort}")
+                removeUdp(this)
+                return
+            }
             bumpFlows(1)
             val s = try {
                 DatagramSocket()
@@ -698,18 +723,18 @@ class TunnelEngine(
                 val resp = DnsCodec.buildResponse(payload, payload.size, localQ, addr, DNS_TTL_SEC)
                 writeTun(
                     IpPacket.buildUdp(
-                        srcIp = fakeDnsAddress, dstIp = p.srcIp,
+                        srcIp = p.dstIp, dstIp = p.srcIp,
                         srcPort = 53, dstPort = dg.srcPort,
                         payload = resp
                     )
                 )
             }
 
-            DnsMode.ROUTED -> forwardDns(payload, p.srcIp, dg.srcPort)
+            DnsMode.ROUTED -> forwardDns(payload, p.dstIp, p.srcIp, dg.srcPort)
         }
     }
 
-    private fun forwardDns(query: ByteArray, clientIp: String, clientPort: Int) {
+    private fun forwardDns(query: ByteArray, replyAddr: String, clientIp: String, clientPort: Int) {
         try {
             dialers.execute {
                 for (server in upstreamDns) {
@@ -725,7 +750,7 @@ class TunnelEngine(
                         s.receive(resp)
                         writeTun(
                             IpPacket.buildUdp(
-                                srcIp = fakeDnsAddress, dstIp = clientIp,
+                                srcIp = replyAddr, dstIp = clientIp,
                                 srcPort = 53, dstPort = clientPort,
                                 payload = buf, payloadOff = resp.offset, payloadLen = resp.length
                             )
