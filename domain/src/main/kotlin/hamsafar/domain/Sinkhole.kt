@@ -23,6 +23,10 @@ class Sinkhole(ranges: List<String> = DEFAULT_RANGES) {
     /** True when [ip] is inside one of the configured suspect ranges. */
     fun isSuspect(ip: String): Boolean = cidrs.any { it.contains(ip) }
 
+    /** IPv6 form of the same check (sinkhole IPv4 embedded in a prefix). */
+    fun isSuspectV6(ip: String): Boolean =
+        embeddedV4Candidates(ip).any { embedded -> cidrs.any { it.contains(embedded) } }
+
     companion object {
 
         /** The Iranian filtering sinkhole pool seen in device logs. */
@@ -56,10 +60,43 @@ class Sinkhole(ranges: List<String> = DEFAULT_RANGES) {
         }
 
         /**
+         * IPv4 embedded in an IPv6 answer: `::ffff:a.b.c.d` (v4-mapped) or
+         * the low 32 bits of any other address. Iranian networks answer
+         * blocked names with `2001:4188:2:600:10:10:34:36`, i.e. the v4
+         * sinkhole 10.10.34.36 glued into a global prefix, so IPv4-only
+         * checks miss it and apps try IPv6 first.
+         */
+        fun embeddedV4Candidates(ip: String): List<String> {
+            if (!ip.contains(':')) return emptyList()
+            if (ip.startsWith("::ffff:") && ip.contains('.')) {
+                return listOf(ip.substringAfter("::ffff:"))
+            }
+            val groups = ip.substringBefore('/').split(':')
+            val raw = groups.takeLast(4)
+            val hex = raw.map { it.toIntOrNull(16) }
+            if (hex.size != 4 || hex.any { it == null }) return emptyList()
+            val h = hex.map { it!! }
+            val out = ArrayList<String>(2)
+            // Low 32 bits as a real IPv6 address would carry them.
+            out += "${h[2] shr 8}.${h[2] and 0xFF}.${h[3] shr 8}.${h[3] and 0xFF}"
+            // This ISP prints the dotted IPv4 octets as four decimal groups:
+            // 2001:4188:2:600:10:10:34:36 means ... 10.10.34.36.
+            val dec = raw.map { it.toIntOrNull(10) }
+            if (dec.all { it != null && it in 0..255 }) {
+                val d = dec.map { it!! }.joinToString(".")
+                if (d != out[0]) out += d
+            }
+            return out
+        }
+
+        /**
          * A public name answered with a non-public address is poisoned DNS:
          * real public domains never live on RFC1918/CGNAT/loopback space.
          */
-        fun isPoisonedAnswer(domain: String?, ip: String): Boolean =
-            domain != null && isPublicDomain(domain) && isPrivateOrBogon(ip)
+        fun isPoisonedAnswer(domain: String?, ip: String): Boolean {
+            if (domain == null || !isPublicDomain(domain)) return false
+            if (!ip.contains(':')) return isPrivateOrBogon(ip)
+            return embeddedV4Candidates(ip).any { isPrivateOrBogon(it) }
+        }
     }
 }

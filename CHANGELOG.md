@@ -3,6 +3,25 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.6] — 2026-12-11
+
+### Fixed — YouTube / x.com / WhatsApp still failed on ROUTED DNS mode
+Device log (v0.7.5) showed `dnsMode=ROUTED`: every blocked name came back from the
+upstream resolver as `10.10.34.36` (and as `2001:4188:2:600:10:10:34:36` for AAAA), so apps
+connected to the sinkhole, the fake-IP map was never populated (`fake=0`), and each flow
+depended on SNI recovery.
+- ROUTED mode now rewrites **poisoned** answers instead of handing them to the app:
+  A → fake IP from the 198.18.0.0/15 pool (domain known at connect time, logged as
+  `[poisoned->fake]`), AAAA → empty NOERROR (`[poisoned->empty]`). Real answers pass
+  through untouched.
+- Poisons are also detected in IPv6 answers: an AAAA that embeds the sinkhole IPv4
+  (as hex low-32 or as the ISP's decimal-group form `...:10:10:34:36`) counts as poisoned.
+- `open TCP proxy` / `direct` log lines now include the dial **target**, and `matched=`
+  shows `full-include` for full-include routes instead of `default`.
+
+### Tests
+- IPv6 sinkhole detection, embedded-IPv4 candidates, poisoned-AAAA classification.
+
 ## [0.7.5] — 2026-12-11
 
 ### Fixed — blocked domains (YouTube, x.com, WhatsApp, Facebook) could never load

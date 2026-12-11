@@ -41,6 +41,9 @@ class RoutingSnapshot(
     /** True when [ip] is inside a configured DNS-poisoning sinkhole range. */
     fun isSinkhole(ip: String): Boolean = sinkhole.isSuspect(ip)
 
+    /** Sinkhole IPv4 embedded in an IPv6 answer (AAAA poisoning). */
+    fun isSinkholeV6(ip: String): Boolean = sinkhole.isSuspectV6(ip)
+
     /**
      * First enabled proxy in the list; the poisoned-DNS fallback target when
      * the route says DIRECT but the destination is a dead sinkhole.

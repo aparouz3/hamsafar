@@ -453,7 +453,8 @@ class TunnelEngine(
             val explained = snapshot.explain(flow)
             val source = if (flow.domain != null) "fake-map" else "none"
             val matched = explained.matchedEntryId
-                ?: if (explained.globalExclusion) "global-exclusion" else "default"
+                ?: if (explained.globalExclusion) "global-exclusion"
+                else if (explained.routeId != null) "full-include" else "default"
             log(
                 "decide ${flow.dstIp}:${flow.dstPort}" +
                     " domain=${flow.domain ?: "-"} src=$source" +
@@ -527,7 +528,7 @@ class TunnelEngine(
                 var s: Socket? = null
                 try {
                     s = openViaProxy(profile, target, key.dstPort)
-                    attachSocket(s, "proxy ${profile.name} ${flow.dstIp}:${flow.dstPort}")
+                    attachSocket(s, "proxy ${profile.name} target=$target dst=${flow.dstIp}:${flow.dstPort}")
                     if (index > 0) {
                         log("fallback proxy ${profile.name} connected ${flow.dstIp}:${flow.dstPort}")
                     }
@@ -577,7 +578,7 @@ class TunnelEngine(
                 }
                 s.connect(InetSocketAddress(directAddr, key.dstPort), DIAL_TIMEOUT_MS)
                 s.soTimeout = 0
-                attachSocket(s, "direct ${flow.dstIp}:${flow.dstPort}")
+                attachSocket(s, "direct target=$target dst=${flow.dstIp}:${flow.dstPort}")
             } catch (e: Exception) {
                 closeQuietly(s)
                 stats.directDialFailures++
@@ -689,7 +690,8 @@ class TunnelEngine(
             val explained = snapshot.explain(flow)
             stats.sniRecoveries++
             val matched = explained.matchedEntryId
-                ?: if (explained.globalExclusion) "global-exclusion" else "default"
+                ?: if (explained.globalExclusion) "global-exclusion"
+                else if (explained.routeId != null) "full-include" else "default"
             log(
                 "decide host $host ${flow.dstIp}:${flow.dstPort}" +
                     " src=sni uid=${flow.packageName ?: flow.uid}" +
@@ -1067,19 +1069,60 @@ class TunnelEngine(
                         val firstIp = runCatching {
                             DnsCodec.parseIps(buf, resp.length).firstOrNull()
                         }.getOrNull()
-                        val tag = when {
+                        var tag = when {
                             firstIp == null -> "no-answer"
-                            hamsafar.domain.Sinkhole.isPoisonedAnswer(name, firstIp) -> "poisoned"
+                            hamsafar.domain.Sinkhole.isPoisonedAnswer(name, firstIp) ||
+                                snapshot.isSinkholeV6(firstIp) -> "poisoned"
                             else -> "real"
                         }
+                        var payloadBytes: ByteArray = buf
+                        var payloadOff = resp.offset
+                        var payloadLen = resp.length
+                        var shown = firstIp ?: "-"
+                        // ROUTED mode used to hand poisoned answers straight to
+                        // the app: everything blocked collapsed to the sinkhole
+                        // IP and only SNI recovery could save the flow. Rewrite
+                        // poisoned answers instead: A -> fake IP (the domain is
+                        // then known at connect time), AAAA -> empty NOERROR
+                        // (the data plane is IPv4-only and a poisoned AAAA makes
+                        // apps try an unreachable IPv6 first).
+                        if (tag == "poisoned" && name != null) {
+                            val q2 = DnsCodec.parseQuery(query, 0, query.size)
+                            if (q2 != null) {
+                                val qtype = type ?: q2.type
+                                if (qtype == DnsCodec.TYPE_A) {
+                                    val fake = fakeDns.resolve(name)
+                                    if (fake != null) {
+                                        val rebuilt = DnsCodec.buildResponse(
+                                            query, query.size, q2, fake, DNS_TTL_SEC
+                                        )
+                                        payloadBytes = rebuilt
+                                        payloadOff = 0
+                                        payloadLen = rebuilt.size
+                                        shown = fake
+                                        tag = "poisoned->fake"
+                                        stats.fakeAnswers++
+                                    }
+                                } else {
+                                    val empty = DnsCodec.buildResponse(
+                                        query, query.size, q2, null, DNS_TTL_SEC
+                                    )
+                                    payloadBytes = empty
+                                    payloadOff = 0
+                                    payloadLen = empty.size
+                                    shown = "-"
+                                    tag = "poisoned->empty"
+                                }
+                            }
+                        }
                         stats.realAnswers++
-                        if (tag == "poisoned") stats.poisonedAnswers++
-                        log("dns-ans ${name ?: "?"} t=${type ?: "?"} -> ${firstIp ?: "-"} [$tag] via=$server")
+                        if (tag.startsWith("poisoned")) stats.poisonedAnswers++
+                        log("dns-ans ${name ?: "?"} t=${type ?: "?"} -> $shown [$tag] via=$server")
                         writeTun(
                             IpPacket.buildUdp(
                                 srcIp = replyAddr, dstIp = clientIp,
                                 srcPort = 53, dstPort = clientPort,
-                                payload = buf, payloadOff = resp.offset, payloadLen = resp.length
+                                payload = payloadBytes, payloadOff = payloadOff, payloadLen = payloadLen
                             )
                         )
                         return@execute

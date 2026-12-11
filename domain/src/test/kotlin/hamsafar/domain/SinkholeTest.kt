@@ -1,5 +1,6 @@
 package hamsafar.domain
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,5 +62,29 @@ class SinkholeTest {
         assertTrue(Sinkhole.isPrivateOrBogon("169.254.1.1"))
         assertFalse(Sinkhole.isPrivateOrBogon("8.8.8.8"))
         assertFalse(Sinkhole.isPrivateOrBogon("203.0.113.7"))
+    }
+
+    @Test
+    fun ipv6SinkholeIsRecognised() {
+        // The AAAA answer seen on the device: 10.10.34.36 glued into a prefix.
+        assertTrue(sinkhole.isSuspectV6("2001:4188:2:600:10:10:34:36"))
+        assertFalse(sinkhole.isSuspectV6("2a00:1450:4001:c25::64"))
+        assertFalse(sinkhole.isSuspectV6("10.10.34.36"))
+    }
+
+    @Test
+    fun embeddedV4Extraction() {
+        assertTrue(
+            Sinkhole.embeddedV4Candidates("2001:4188:2:600:10:10:34:36").contains("10.10.34.36")
+        )
+        assertEquals(listOf("1.2.3.4"), Sinkhole.embeddedV4Candidates("::ffff:1.2.3.4"))
+        assertTrue(Sinkhole.embeddedV4Candidates("8.8.8.8").isEmpty())
+        assertTrue(Sinkhole.embeddedV4Candidates("2a00:1450:4001:c25::64").isEmpty())
+    }
+
+    @Test
+    fun poisonedAaaaAnswerIsCaught() {
+        assertTrue(Sinkhole.isPoisonedAnswer("youtubei.googleapis.com", "2001:4188:2:600:10:10:34:36"))
+        assertFalse(Sinkhole.isPoisonedAnswer("youtube.com", "2a00:1450:4001:c25::64"))
     }
 }
