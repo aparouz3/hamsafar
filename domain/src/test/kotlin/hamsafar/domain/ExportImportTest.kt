@@ -1,10 +1,9 @@
 package hamsafar.domain
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.test.assertContains
-import kotlin.test.assertFailsWith
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
 
 class ExportImportTest {
 
@@ -55,9 +54,7 @@ class ExportImportTest {
 
     @Test
     fun unknownFieldsAreIgnored() {
-        val text = """
-            {"version":2,"proxies":[],"routes":[],"globalExclusions":[],"futureField":42}
-        """.trimIndent()
+        val text = """{"version":2,"proxies":[],"routes":[],"globalExclusions":[],"futureField":42}"""
         val imported = ExportCodec.import(text)
         assertEquals(2, imported.fromVersion)
         assertTrue(imported.routes.isNotEmpty())
@@ -65,8 +62,17 @@ class ExportImportTest {
 
     @Test
     fun corruptInputThrowsFriendlyError() {
-        val e = assertFailsWith<ExportException> { ExportCodec.import("not json") }
-        assertContains(e.message.orEmpty(), "JSON")
-        assertFailsWith<ExportException> { ExportCodec.import("{\"version\":99}") }
+        try {
+            ExportCodec.import("not json")
+            fail("expected ExportException")
+        } catch (e: ExportException) {
+            assertTrue(e.message.orEmpty().contains("JSON"))
+        }
+        try {
+            ExportCodec.import("""{"version":99}""")
+            fail("expected ExportException")
+        } catch (_: ExportException) {
+            // expected
+        }
     }
 }

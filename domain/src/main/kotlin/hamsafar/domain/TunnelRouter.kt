@@ -142,11 +142,10 @@ class TunnelRouter(
         if (!outer.enabled || !inner.enabled) return false
         if (sameConditions(outer, inner)) return true
         if (outer.isCatchAll) return true
-        if (outer.apps.isEmpty()) return false
+        if (outer.apps.isEmpty() || inner.apps.isEmpty()) return false
         if (outer.domains.isNotEmpty() || outer.targets.isNotEmpty() || outer.ports.isNotEmpty()) return false
-        if (outer.protocols.isNotEmpty() && outer.protocols.size > inner.protocols.size) return false
-        if (outer.protocols.isNotEmpty() && !inner.protocols.containsAll(outer.protocols)) return false
-        return inner.apps.containsAll(outer.apps)
+        if (outer.protocols.isNotEmpty() && !outer.protocols.containsAll(inner.protocols)) return false
+        return outer.apps.containsAll(inner.apps)
     }
 
     private fun sameConditions(a: RuleEntry, b: RuleEntry): Boolean =

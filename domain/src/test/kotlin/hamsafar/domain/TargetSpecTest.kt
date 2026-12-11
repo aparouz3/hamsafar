@@ -1,17 +1,17 @@
 package hamsafar.domain
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 
 class TargetSpecTest {
 
     @Test
     fun bareIpv4IsHostRoute() {
-        val t = assertNotNull(IpTarget.parse("1.2.3.4"))
+        val t = IpTarget.parse("1.2.3.4")!!
         assertEquals("1.2.3.4/32", t.toString())
         assertTrue(t.matches("1.2.3.4", 443))
         assertFalse(t.matches("1.2.3.5", 443))
@@ -19,7 +19,7 @@ class TargetSpecTest {
 
     @Test
     fun ipv4WithPort() {
-        val t = assertNotNull(IpTarget.parse("1.2.3.4:443"))
+        val t = IpTarget.parse("1.2.3.4:443")!!
         assertEquals("1.2.3.4/32:443", t.toString())
         assertTrue(t.matches("1.2.3.4", 443))
         assertFalse(t.matches("1.2.3.4", 80))
@@ -27,7 +27,7 @@ class TargetSpecTest {
 
     @Test
     fun cidrWithRange() {
-        val t = assertNotNull(IpTarget.parse("10.0.0.0/8:8000-8100"))
+        val t = IpTarget.parse("10.0.0.0/8:8000-8100")!!
         assertTrue(t.matches("10.9.9.9", 8000))
         assertTrue(t.matches("10.0.0.1", 8100))
         assertFalse(t.matches("10.0.0.1", 8101))
@@ -36,11 +36,11 @@ class TargetSpecTest {
 
     @Test
     fun ipv6NeedsBracketsForPort() {
-        val t = assertNotNull(IpTarget.parse("[2001:db8::1]:443"))
+        val t = IpTarget.parse("[2001:db8::1]:443")!!
         assertTrue(t.matches("2001:db8::1", 443))
         assertFalse(t.matches("2001:db8::2", 443))
 
-        val v6 = assertNotNull(IpTarget.parse("2001:db8::/32"))
+        val v6 = IpTarget.parse("2001:db8::/32")!!
         assertTrue(v6.matches("2001:db8::5", 1))
         assertEquals("[2001:db8::/32]", v6.toString())
     }

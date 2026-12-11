@@ -62,8 +62,9 @@ object ExportCodec {
     fun import(text: String): ImportResult {
         val root = runCatching { json.parseToJsonElement(text).jsonObject }
             .getOrElse { throw ExportException("not a JSON object", it) }
-        val version = runCatching { root["version"]?.jsonPrimitive?.int }
-            .getOrNull() ?: throw ExportException("missing version")
+        val version = runCatching { root["version"]?.jsonPrimitive?.int }.getOrNull() ?: 1
+        // A missing version means the oldest format (v1); the plain-JSON
+        // encoder omits defaults, so older backups may not carry the field.
 
         return when (version) {
             1 -> {
