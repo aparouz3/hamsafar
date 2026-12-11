@@ -3,10 +3,13 @@ package hamsafar.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.ClipData
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import hamsafar.app.HamsafarApp
 import hamsafar.app.R
 import hamsafar.app.vpn.HamsafarVpnService
+import hamsafar.app.vpn.TunnelLog
 import hamsafar.app.vpn.VpnStatus
 import hamsafar.domain.AppSettings
 import hamsafar.domain.DefaultRoute
@@ -436,6 +441,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     val container = (context.applicationContext as HamsafarApp).container
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
+    var showLog by remember { mutableStateOf(false) }
 
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.nav_settings), onBack) }) { padding ->
         Column(
@@ -513,13 +519,76 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(24.dp))
+            Text(stringResource(R.string.settings_about), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(24.dp))
+            Text("Diagnostics", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
             Text(
-                stringResource(R.string.settings_about),
+                "What the tunnel did last: route decisions, DNS answers, dial failures.",
                 style = MaterialTheme.typography.bodySmall
             )
+            Spacer(Modifier.height(8.dp))
+            Row {
+                OutlinedButton(onClick = { showLog = true }) { Text("View log") }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        TunnelLog.clear()
+                        Toast.makeText(context, "Log cleared", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Clear") }
+            }
             Spacer(Modifier.height(24.dp))
         }
+        if (showLog) {
+            TunnelLogDialog(
+                dump = TunnelLog.dump(),
+                onDismiss = { showLog = false },
+                onCopy = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Hamsafar tunnel log", it))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                },
+                onShare = { text ->
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, text)
+                    context.startActivity(Intent.createChooser(send, "Share tunnel log"))
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun TunnelLogDialog(
+    dump: String,
+    onDismiss: () -> Unit,
+    onCopy: (String) -> Unit,
+    onShare: (String) -> Unit
+) {
+    val text = dump.ifEmpty { "(log is empty — start the tunnel first)" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tunnel log") },
+        text = {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onCopy(text) }) { Text("Copy") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onShare(text) }) { Text("Share") }
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        }
+    )
 }
 
 @Composable

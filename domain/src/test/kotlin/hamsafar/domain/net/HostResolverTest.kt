@@ -3,6 +3,7 @@ package hamsafar.domain.net
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,6 +46,49 @@ class HostResolverTest {
     fun literalAddressesBypassDns() {
         val resolver = HostResolver(emptyList(), protect = { true })
         assertEquals("1.2.3.4", resolver.resolveAddress("1.2.3.4")?.hostAddress)
+    }
+
+    @Test
+    fun dynamicServersAreTriedBeforeStaticOnes() {
+        val (dynamic, dynPort) = fakeDns("203.0.113.9")
+        val (statik, staticPort) = fakeDns("203.0.113.10")
+        try {
+            val resolver = HostResolver(
+                servers = listOf("127.0.0.1:$staticPort"),
+                protect = { true },
+                dynamicServers = { listOf(InetSocketAddress(InetAddress.getLoopbackAddress(), dynPort)) }
+            )
+            // The device network's resolver wins over the hardcoded fallback.
+            assertEquals(listOf("203.0.113.9"), resolver.resolveIps("example.com"))
+        } finally {
+            dynamic.close()
+            statik.close()
+        }
+    }
+
+    @Test
+    fun failedLookupsAreMemoizedBriefly() {
+        // Nothing listening on expectably-dead ports: port 1 is reserved and
+        // refuses instantly on loopback. A short timeout keeps the test fast.
+        val resolver = HostResolver(
+            servers = listOf("127.0.0.1:1"),
+            protect = { true },
+            timeoutMs = 100,
+            systemResolve = { emptyList() },
+            log = {}
+        )
+        val t0 = System.currentTimeMillis()
+        val first = resolver.resolveIps("unresolvable.invalid")
+        val elapsed = System.currentTimeMillis() - t0
+        assertTrue("first (empty)", first.isEmpty())
+        // Sanity: a dead single server still costs roughly one timeout.
+        assertTrue("lookup bounded ($elapsed ms)", elapsed < 3_000)
+        // Second lookup returns immediately from the negative cache.
+        val t1 = System.currentTimeMillis()
+        val second = resolver.resolveIps("unresolvable.invalid")
+        val elapsed2 = System.currentTimeMillis() - t1
+        assertTrue("second (empty)", second.isEmpty())
+        assertTrue("second lookup memoized ($elapsed2 ms)", elapsed2 < 500)
     }
 
     @Test

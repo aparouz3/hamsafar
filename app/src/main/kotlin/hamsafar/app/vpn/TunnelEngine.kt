@@ -3,6 +3,7 @@ package hamsafar.app.vpn
 import hamsafar.domain.DnsMode
 import hamsafar.domain.FakeDns
 import hamsafar.domain.FlowInfo
+import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
 import hamsafar.domain.RouteDecision
 import hamsafar.domain.net.DnsCodec
@@ -69,7 +70,10 @@ class TunnelEngine(
     private val writeQueue = LinkedBlockingQueue<ByteArray>(WRITE_QUEUE)
     private val tcpFlows = ConcurrentHashMap<FlowKey, TcpFlow>()
     private val udpFlows = ConcurrentHashMap<FlowKey, UdpFlow>()
-    private val dialers: ExecutorService = Executors.newFixedThreadPool(8)
+    // Dialing blocks on DNS resolution and the proxy handshake, so the pool
+    // must absorb a browser's connection burst; 8 threads left SYNs queued
+    // behind slow lookups and looked like "nothing connects".
+    private val dialers: ExecutorService = Executors.newFixedThreadPool(24)
     private val flowCountRef = AtomicInteger(0)
     private var reader: Thread? = null
     private var writer: Thread? = null
@@ -322,10 +326,12 @@ class TunnelEngine(
             val flow = flowInfo(key, FlowInfo.Protocol.TCP)
             val explained = snapshot.explain(flow)
             log(
-                "decide ${flow.dstIp}:${flow.dstPort} -> ${explained.decision}" +
+                "decide ${flow.dstIp}:${flow.dstPort}" +
+                    (flow.domain?.let { " ($it)" } ?: "") +
+                    " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
-                    (explained.matchedEntryId?.let { " route=$it" } ?: "") +
-                    (if (explained.globalExclusion) " global-exclusion" else "")
+                    (if (explained.globalExclusion) " global-exclusion" else "") +
+                    (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?")
             )
             when (val decision = explained.decision) {
                 RouteDecision.Block -> {
@@ -334,19 +340,28 @@ class TunnelEngine(
                     finishQuietly()
                 }
 
-                is RouteDecision.Proxy -> dialProxy(decision.profileId, flow)
+                is RouteDecision.Proxy -> {
+                    val profile = snapshot.proxy(decision.profileId)
+                    if (profile == null) {
+                        // A deleted/disabled profile must not kill the flow:
+                        // fall back to the default action instead of an RST.
+                        if (snapshot.settings.killSwitch) {
+                            log("proxy ${decision.profileId} missing/disabled, killing TCP flow (kill switch)")
+                            sendRstToClient()
+                            finishQuietly()
+                        } else {
+                            log("proxy ${decision.profileId} missing/disabled, falling back to direct")
+                            dialDirect(flow)
+                        }
+                    } else {
+                        dialProxy(profile, flow)
+                    }
+                }
                 RouteDecision.Direct -> dialDirect(flow)
             }
         }
 
-        private fun dialProxy(profileId: String, flow: FlowInfo) {
-            val profile = snapshot.proxy(profileId)
-            if (profile == null) {
-                log("proxy $profileId missing/disabled, refusing TCP flow")
-                sendRstToClient()
-                finishQuietly()
-                return
-            }
+        private fun dialProxy(profile: ProxyProfile, flow: FlowInfo) {
             var s: Socket? = null
             try {
                 s = Socket()
@@ -510,6 +525,7 @@ class TunnelEngine(
         private var socket: DatagramSocket? = null
         private val dead = AtomicBoolean(false)
         private var thread: Thread? = null
+        private var loggedResolveFail = false
 
         fun start(firstPayload: ByteArray) {
             bumpFlows(1)
@@ -544,7 +560,15 @@ class TunnelEngine(
 
         private fun sendTo(s: DatagramSocket, host: String, payload: ByteArray) {
             try {
-                val addr = resolver.resolveAddress(host) ?: return
+                val addr = resolver.resolveAddress(host)
+                if (addr == null) {
+                    // One line per flow: a UDP stream would otherwise flood the log.
+                    if (!loggedResolveFail) {
+                        loggedResolveFail = true
+                        log("udp $host unresolved, dropping datagrams")
+                    }
+                    return
+                }
                 s.send(DatagramPacket(payload, payload.size, addr, key.dstPort))
             } catch (e: IOException) {
                 log("udp send failed: ${e.message}")
@@ -601,6 +625,7 @@ class TunnelEngine(
         when (snapshot.settings.dnsMode) {
             DnsMode.FAKE_IP -> {
                 val addr = if (q.type == DnsCodec.TYPE_A) fakeDns.resolve(q.name) else null
+                log("dns ${q.name} type=${q.type} -> ${addr ?: "-"}")
                 // DnsCodec works on the raw datagram starting at offset 0;
                 // `payload` already starts there, but `q.endOffset` is an
                 // absolute offset into the IP buffer. Rebase it.
