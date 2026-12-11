@@ -19,7 +19,7 @@ import hamsafar.domain.TunnelRoute
         RouteEntryEntity::class,
         GlobalExclusionEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class HamsafarDatabase : RoomDatabase() {
@@ -32,8 +32,48 @@ abstract class HamsafarDatabase : RoomDatabase() {
 
         fun build(context: Context): HamsafarDatabase =
             Room.databaseBuilder(context.applicationContext, HamsafarDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
+
+        /**
+         * v2 routes belonged to proxies (id == proxy id, one per proxy).
+         * v3 turns each route into a standalone rule: [RouteEntity.name] is the
+         * proxy's name, [RouteEntity.target] is the proxy it sends to. Entries
+         * keep their routeId, which is also the rule id. The old tables are
+         * dropped only after the copy.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `rules` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`target` TEXT NOT NULL, `kind` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO `rules` (`id`, `name`, `target`, `kind`, `position`, `enabled`) " +
+                        "SELECT `id`, " +
+                        "CASE WHEN `kind` = 'PROXY' THEN COALESCE(" +
+                        "(SELECT `name` FROM `proxies` WHERE `proxies`.`id` = `routes`.`id`), `routes`.`id`) " +
+                        "ELSE `routes`.`id` END, " +
+                        "`id`, `kind`, `position`, `enabled` FROM `routes`"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `rule_entries` (`id` TEXT NOT NULL, " +
+                        "`routeId` TEXT NOT NULL, `listType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, " +
+                        "`position` INTEGER NOT NULL, `apps` TEXT NOT NULL, `domains` TEXT NOT NULL, " +
+                        "`targets` TEXT NOT NULL, `ports` TEXT NOT NULL, `protocols` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO `rule_entries` (`id`, `routeId`, `listType`, `enabled`, " +
+                        "`position`, `apps`, `domains`, `targets`, `ports`, `protocols`) " +
+                        "SELECT `id`, `routeId`, `listType`, `enabled`, `position`, `apps`, `domains`, " +
+                        "`targets`, `ports`, `protocols` FROM `route_entries`"
+                )
+                db.execSQL("DROP TABLE IF EXISTS `routes`")
+                db.execSQL("DROP TABLE IF EXISTS `route_entries`")
+            }
+        }
 
         /**
          * v1 had one flat rule list with an action (PROXY x / DIRECT / BLOCK).

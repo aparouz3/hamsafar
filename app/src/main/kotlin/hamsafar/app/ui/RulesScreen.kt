@@ -1,8 +1,7 @@
 package hamsafar.app.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -24,6 +22,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -46,7 +46,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import hamsafar.app.HamsafarApp
 import hamsafar.app.R
-import hamsafar.app.net.PingClient
 import hamsafar.domain.AppSettings
 import hamsafar.domain.DomainMatcher
 import hamsafar.domain.EntryValidator
@@ -63,9 +61,6 @@ import hamsafar.domain.FlowInfo
 import hamsafar.domain.IpTarget
 import hamsafar.domain.LanBypass
 import hamsafar.domain.PackageName
-import hamsafar.domain.PingFailure
-import hamsafar.domain.PingResult
-import hamsafar.domain.PingThresholds
 import hamsafar.domain.PortSpec
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.RouteIds
@@ -74,79 +69,43 @@ import hamsafar.domain.RuleEntry
 import hamsafar.domain.TunnelRoute
 import hamsafar.domain.TunnelRouter
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * Priority list of routes: proxies plus the built-in DIRECT/BLOCK pseudo
- * routes. Long-press a row to drag it; the order is the evaluation order.
- * Each proxy row carries a latency chip and its own ping action.
+ * The rule list, evaluated top to bottom: the first enabled rule whose
+ * include matches (and whose excludes do not) decides the target. Long-press
+ * a row to drag it; ↑/↓ move a row one step.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RoutesScreen(
+fun RulesScreen(
     onBack: () -> Unit,
-    onEditRoute: (String) -> Unit,
-    onAddProxy: () -> Unit,
+    onEditRule: (String) -> Unit,
+    onOpenProxies: () -> Unit,
     onOpenOverview: () -> Unit
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
     val routes by container.routes.observe().collectAsState(initial = emptyList())
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
-    val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
 
     var dragging by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
     val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
+    var showNewRule by remember { mutableStateOf(false) }
 
-    var results by remember { mutableStateOf(mapOf<String, PingResult>()) }
-    var pinging by remember { mutableStateOf(setOf<String>()) }
-    val gate = remember { Semaphore(3) }
-
-    fun pingProfiles(list: List<ProxyProfile>) {
-        list.forEach { profile ->
-            if (profile.id in pinging) return@forEach
-            scope.launch {
-                pinging = pinging + profile.id
-                val result = gate.withPermit { PingClient.ping(profile) }
-                results = results + (profile.id to result)
-                pinging = pinging - profile.id
-            }
-        }
-    }
-
-    LaunchedEffect(settings.autoPingOnList, proxies.size) {
-        if (settings.autoPingOnList && proxies.isNotEmpty()) pingProfiles(proxies)
-    }
-
-    // Self-heal: every proxy needs a route row (that is where its rules live)
-    // and the built-in DIRECT/BLOCK routes must always be present. Older
-    // databases and fresh installs could miss them, which made the rule
-    // screens unreachable.
-    LaunchedEffect(routes, proxies) {
+    // DIRECT/BLOCK are built-in containers and always exist; proxy rules are
+    // created by the user.
+    LaunchedEffect(routes) {
         val have = routes.map { it.id }.toSet()
-        if (proxies.any { it.id !in have }) {
-            proxies.filter { it.id !in have }.forEach { container.routes.upsert(proxyRouteFor(it)) }
-        }
         if (RouteIds.DIRECT !in have) {
             container.routes.upsert(TunnelRoute(RouteIds.DIRECT, RouteKind.DIRECT))
         }
         if (RouteIds.BLOCK !in have) {
             container.routes.upsert(TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK))
         }
-    }
-
-    val display = if (settings.sortByLatency) {
-        routes.sortedBy { route ->
-            val via = results[route.id]?.viaProxyMs
-            if (route.kind == RouteKind.PROXY) via ?: (Long.MAX_VALUE - 1) else Long.MAX_VALUE
-        }
-    } else {
-        routes
     }
 
     fun move(from: Int, to: Int) {
@@ -158,10 +117,10 @@ fun RoutesScreen(
     }
 
     Scaffold(
-        topBar = { HamsafarTopBar(stringResource(R.string.proxies_title), onBack) },
+        topBar = { HamsafarTopBar(stringResource(R.string.rules_title), onBack) },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddProxy) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.route_add_proxy))
+            FloatingActionButton(onClick = { showNewRule = true }) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.rule_add))
             }
         }
     ) { padding ->
@@ -172,52 +131,38 @@ fun RoutesScreen(
                 .padding(horizontal = 12.dp)
         ) {
             Text(
-                stringResource(R.string.route_priority_hint),
+                stringResource(R.string.rules_priority_hint),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 8.dp)
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    onClick = { pingProfiles(proxies.filter { it.enabled }) },
-                    enabled = proxies.isNotEmpty()
-                ) { Text(stringResource(R.string.ping_all)) }
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            container.settings.update { it.copy(sortByLatency = !it.sortByLatency) }
-                        }
-                    }
-                ) {
-                    Text(
-                        stringResource(R.string.settings_sort_latency) +
-                            if (settings.sortByLatency) " ✓" else ""
-                    )
+                TextButton(onClick = onOpenProxies) {
+                    Text(stringResource(R.string.proxies_title))
                 }
                 TextButton(onClick = onOpenOverview) {
                     Text(stringResource(R.string.overview_title))
                 }
             }
             if (routes.isEmpty()) {
-                Text(stringResource(R.string.proxies_empty), modifier = Modifier.padding(top = 24.dp))
+                Text(stringResource(R.string.rules_empty), modifier = Modifier.padding(top = 24.dp))
             } else {
                 LazyColumn {
-                    items(display, key = { it.id }) { route ->
+                    items(routes, key = { it.id }) { route ->
                         val index = routes.indexOfFirst { it.id == route.id }
                         val isDragging = dragging == index
-                        val profile = proxies.firstOrNull { it.id == route.id }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(96.dp)
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
-                                .clickable { onEditRoute(route.id) }
+                                .clickable { onEditRule(route.id) }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 Icons.Filled.Menu,
-                                contentDescription = stringResource(R.string.route_priority_hint),
+                                contentDescription = stringResource(R.string.rules_priority_hint),
                                 modifier = Modifier.pointerInput(routes, index) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { dragging = index; dragOffset = 0f },
@@ -238,30 +183,16 @@ fun RoutesScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        routeTitle(route, proxies),
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    if (route.kind == RouteKind.PROXY) {
-                                        Spacer(Modifier.width(8.dp))
-                                        PingChip(
-                                            result = results[route.id],
-                                            pinging = route.id in pinging,
-                                            hasProxy = profile != null
-                                        )
-                                    }
-                                }
                                 Text(
-                                    stringResource(R.string.route_include) + ": " + route.includes.size +
+                                    ruleTitle(route, proxies),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    ruleTargetLabel(route, proxies) + " · " +
+                                        stringResource(R.string.route_include) + ": " + route.includes.size +
                                         " · " + stringResource(R.string.route_exclude) + ": " + route.excludes.size,
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                            }
-                            if (profile != null) {
-                                TextButton(onClick = { pingProfiles(listOf(profile)) }) {
-                                    Text(stringResource(R.string.ping_now))
-                                }
                             }
                             Column {
                                 TextButton(onClick = { move(index, index - 1) }, enabled = index > 0) {
@@ -285,81 +216,147 @@ fun RoutesScreen(
             }
         }
     }
-}
 
-/** Colored latency chip: gray untested, green/yellow/red by via-proxy median. */
-@Composable
-private fun PingChip(result: PingResult?, pinging: Boolean, hasProxy: Boolean) {
-    val label: String
-    val color: Color
-    when {
-        pinging -> {
-            label = "…"
-            color = Color(0xFF9E9E9E)
-        }
-        !hasProxy -> {
-            label = "—"
-            color = Color(0xFF9E9E9E)
-        }
-        result == null -> {
-            label = stringResource(R.string.ping_never)
-            color = Color(0xFF9E9E9E)
-        }
-        !result.ok -> {
-            label = failureLabel(result.failure)
-            color = Color(0xFFD32F2F)
-        }
-        else -> {
-            val ms = result.viaProxyMs ?: 0L
-            label = stringResource(R.string.ping_result, ms)
-            color = when {
-                ms <= PingThresholds.GREEN_MS -> Color(0xFF2E7D32)
-                ms <= PingThresholds.YELLOW_MS -> Color(0xFFF9A825)
-                else -> Color(0xFFD32F2F)
+    if (showNewRule) {
+        NewRuleDialog(
+            proxies = proxies,
+            onDismiss = { showNewRule = false },
+            onCreate = { rule ->
+                showNewRule = false
+                scope.launch {
+                    container.routes.upsert(rule)
+                    onEditRule(rule.id)
+                }
             }
-        }
-    }
-    Box(
-        modifier = Modifier
-            .background(color.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-    ) {
-        Text(label, color = color, style = MaterialTheme.typography.labelSmall)
+        )
     }
 }
 
+/** Rule display name: user name, else the proxy it targets, else DIRECT/BLOCK. */
 @Composable
-private fun failureLabel(failure: PingFailure?): String = when (failure) {
-    PingFailure.TIMEOUT -> stringResource(R.string.ping_fail_timeout)
-    PingFailure.AUTH_FAILED -> stringResource(R.string.ping_fail_auth)
-    PingFailure.REFUSED -> stringResource(R.string.ping_fail_refused)
-    PingFailure.UNREACHABLE -> stringResource(R.string.ping_fail_unreachable)
-    PingFailure.PROXY_ERROR -> stringResource(R.string.ping_fail_proxy)
-    PingFailure.HTTP_ERROR -> stringResource(R.string.ping_fail_http)
-    null -> stringResource(R.string.ping_fail_proxy)
-}
+internal fun ruleTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String =
+    UiFormat.ruleTitle(route, proxies) ?: route.id
 
+/** Where this rule sends traffic, localized. */
 @Composable
-internal fun routeTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String = when (route.kind) {
+internal fun ruleTargetLabel(route: TunnelRoute, proxies: List<ProxyProfile>): String = when (route.kind) {
     RouteKind.DIRECT -> stringResource(R.string.route_builtin_direct)
     RouteKind.BLOCK -> stringResource(R.string.route_builtin_block)
-    RouteKind.PROXY -> UiFormat.proxyName(route, proxies) ?: route.id
+    RouteKind.PROXY -> proxies.firstOrNull { it.id == route.target }?.name
+        ?: route.target.takeIf { it.isNotBlank() } ?: "?"
 }
 
-/** Detail: connection (for proxies), include list, exclude list. */
+/**
+ * Name + target for a new rule. Target is a proxy, or DIRECT/BLOCK. The rule
+ * starts with no entries, which matches nothing until the user adds one.
+ */
 @Composable
-fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyProfile) -> Unit) {
+private fun NewRuleDialog(
+    proxies: List<ProxyProfile>,
+    onDismiss: () -> Unit,
+    onCreate: (TunnelRoute) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var targetKind by remember { mutableStateOf(RouteKind.PROXY) }
+    var proxyId by remember { mutableStateOf(proxies.firstOrNull()?.id) }
+    var expanded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val errName = stringResource(R.string.rule_name_required)
+    val errProxy = stringResource(R.string.rule_proxy_required)
+
+    fun targetName(): String = when (targetKind) {
+        RouteKind.DIRECT -> "DIRECT"
+        RouteKind.BLOCK -> "BLOCK"
+        RouteKind.PROXY -> proxies.firstOrNull { it.id == proxyId }?.name ?: "?"
+    }
+    val directLabel = stringResource(R.string.route_builtin_direct)
+    val blockLabel = stringResource(R.string.route_builtin_block)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.rule_new_title)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.rule_name_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                Box {
+                    OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.rule_target_label) + ": " + targetName())
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        proxies.forEach { p ->
+                            DropdownMenuItem(
+                                text = { Text(p.name) },
+                                onClick = { targetKind = RouteKind.PROXY; proxyId = p.id; expanded = false }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(directLabel) },
+                            onClick = { targetKind = RouteKind.DIRECT; expanded = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(blockLabel) },
+                            onClick = { targetKind = RouteKind.BLOCK; expanded = false }
+                        )
+                    }
+                }
+                error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isBlank()) {
+                    error = errName
+                    return@TextButton
+                }
+                val target = when (targetKind) {
+                    RouteKind.DIRECT -> RouteIds.DIRECT
+                    RouteKind.BLOCK -> RouteIds.BLOCK
+                    RouteKind.PROXY -> proxyId
+                }
+                if (target == null) {
+                    error = errProxy
+                    return@TextButton
+                }
+                onCreate(
+                    TunnelRoute(
+                        id = UUID.randomUUID().toString(),
+                        kind = targetKind,
+                        name = name.trim(),
+                        target = target
+                    )
+                )
+            }) { Text(stringResource(R.string.action_add)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        }
+    )
+}
+
+/** Rule detail: name, target, include list, exclude list. */
+@Composable
+fun RuleDetailScreen(ruleId: String, onBack: () -> Unit, onEditProxy: (ProxyProfile) -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as HamsafarApp).container
     // Null until Room's first emission: closing on the initial empty list
-    // used to bounce the screen straight back and hide the rule lists.
+    // used to bounce the screen straight back.
     val loadedRoutes by container.routes.observe().collectAsState(initial = null)
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
     val globals by container.globalExclusions.observe().collectAsState(initial = emptyList())
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
     val routes = loadedRoutes.orEmpty()
-    val route = routes.firstOrNull { it.id == routeId }
+    val route = routes.firstOrNull { it.id == ruleId }
     val shadowed = TunnelRouter(
         routes = routes,
         globalExclusions = globals + if (settings.lanBypass) LanBypass.entries() else emptyList(),
@@ -367,17 +364,11 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
     ).shadowedIncludeIds()
 
     var editing by remember { mutableStateOf<Pair<Boolean, RuleEntry?>?>(null) } // (isExclude, entry)
+    var nameText by remember(ruleId) { mutableStateOf<String?>(null) }
+    var targetExpanded by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
-    // A proxy whose route row was never written still gets an (empty) route,
-    // so its include/exclude lists stay reachable instead of vanishing.
-    LaunchedEffect(loadedRoutes, routeId) {
-        if (loadedRoutes != null && route == null) {
-            proxies.firstOrNull { it.id == routeId }?.let { profile ->
-                container.routes.upsert(proxyRouteFor(profile))
-            }
-        }
-    }
-    if (loadedRoutes == null || (route == null && proxies.any { it.id == routeId })) {
+    if (route == null && loadedRoutes == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator()
         }
@@ -387,9 +378,10 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
         LaunchedEffect(Unit) { onBack() }
         return
     }
+    val name = nameText ?: route.name
 
     Scaffold(
-        topBar = { HamsafarTopBar(routeTitle(route, proxies), onBack) }
+        topBar = { HamsafarTopBar(ruleTitle(route, proxies), onBack) }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -398,10 +390,76 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { nameText = it },
+                    label = { Text(stringResource(R.string.rule_name_label)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (nameText != null && name.trim() != route.name) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            container.routes.upsert(route.copy(name = name.trim()))
+                            nameText = null
+                        }
+                    }) { Text(stringResource(R.string.action_save)) }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.rule_target_label), style = MaterialTheme.typography.titleSmall)
+            Box {
+                OutlinedButton(onClick = { targetExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(ruleTargetLabel(route, proxies))
+                }
+                DropdownMenu(expanded = targetExpanded, onDismissRequest = { targetExpanded = false }) {
+                    proxies.forEach { p ->
+                        DropdownMenuItem(text = { Text(p.name) }, onClick = {
+                            targetExpanded = false
+                            scope.launch {
+                                container.routes.upsert(
+                                    route.copy(kind = RouteKind.PROXY, target = p.id)
+                                )
+                            }
+                        })
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.route_builtin_direct)) },
+                        onClick = {
+                            targetExpanded = false
+                            scope.launch {
+                                container.routes.upsert(
+                                    route.copy(kind = RouteKind.DIRECT, target = RouteIds.DIRECT)
+                                )
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.route_builtin_block)) },
+                        onClick = {
+                            targetExpanded = false
+                            scope.launch {
+                                container.routes.upsert(
+                                    route.copy(kind = RouteKind.BLOCK, target = RouteIds.BLOCK)
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+
             if (route.kind == RouteKind.PROXY) {
-                Text(stringResource(R.string.route_connection), style = MaterialTheme.typography.titleSmall)
-                val profile = proxies.firstOrNull { it.id == route.id }
-                if (profile != null) {
+                val profile = proxies.firstOrNull { it.id == route.target }
+                Spacer(Modifier.height(12.dp))
+                if (profile == null) {
+                    Text(
+                        stringResource(R.string.rule_target_missing),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
                     Text(
                         "${profile.type.name} ${profile.host}:${profile.port}",
                         style = MaterialTheme.typography.bodyMedium
@@ -420,14 +478,15 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                             color = MaterialTheme.colorScheme.tertiary
                         )
                     }
+                    OutlinedButton(
+                        onClick = { onEditProxy(profile) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) { Text(stringResource(R.string.route_edit_proxy)) }
                 }
-                OutlinedButton(
-                    onClick = { profile?.let(onEditProxy) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                ) { Text(stringResource(R.string.route_edit_proxy)) }
             }
+
             Text(
                 stringResource(R.string.route_default_hint),
                 style = MaterialTheme.typography.bodySmall,
@@ -476,8 +535,36 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                 },
                 onAdd = { editing = true to null }
             )
+
+            Spacer(Modifier.height(24.dp))
+            OutlinedButton(
+                onClick = { confirmDelete = true },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(stringResource(R.string.rule_delete)) }
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.rule_delete_title)) },
+            text = { Text(stringResource(R.string.rule_delete_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        container.routes.delete(route.id)
+                        onBack()
+                    }
+                }) { Text(stringResource(R.string.action_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     editing?.let { (isExclude, entry) ->
@@ -688,9 +775,3 @@ fun EntryEditorDialog(
 
 private fun lines(text: String): List<String> =
     text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-
-/** Used by the routes screen when pruning proxies that lost their route. */
-internal fun proxyRouteFor(profile: ProxyProfile): TunnelRoute =
-    TunnelRoute(profile.id, RouteKind.PROXY)
-
-internal val builtinIds = setOf(RouteIds.DIRECT, RouteIds.BLOCK)

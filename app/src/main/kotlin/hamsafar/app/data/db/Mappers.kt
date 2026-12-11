@@ -34,12 +34,16 @@ internal const val LIST_EXCLUDE = "EXCLUDE"
 
 fun RouteEntity.toDomain(entries: List<RouteEntryEntity>): TunnelRoute {
     fun typed(type: String) = entries
-        .filter { it.listType == type }
+        // Only this rule's entries: without the id filter every rule showed
+        // every entry of every other rule (all lists looked identical).
+        .filter { it.routeId == id && it.listType == type }
         .sortedBy { it.position }
         .map { it.toDomain() }
     return TunnelRoute(
         id = id,
         kind = RouteKind.valueOf(kind.uppercase()),
+        name = name,
+        target = target,
         includes = typed(LIST_INCLUDE),
         excludes = typed(LIST_EXCLUDE),
         enabled = enabled
@@ -71,7 +75,14 @@ fun TunnelRoute.toEntities(position: Int): List<Any> {
             protocols = encodeProtocols(entry.protocols)
         )
     }
-    val route = RouteEntity(id = id, kind = kind.name, position = position, enabled = enabled)
+    val route = RouteEntity(
+        id = id,
+        name = name,
+        target = target,
+        kind = kind.name,
+        position = position,
+        enabled = enabled
+    )
     return listOf(route) + rows(LIST_INCLUDE, includes) + rows(LIST_EXCLUDE, excludes)
 }
 

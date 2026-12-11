@@ -3,6 +3,23 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.4.0] — 2026-12-11
+
+### Changed — rules first
+- **Routing is now rule-first, not proxy-first.** The old model hung include/exclude lists on each
+  proxy, which made the lists impossible to reason about and made every proxy appear to own every
+  rule (see Fixed). Now there is a **Rules** tab: each rule has a name, a list of addresses/apps it
+  matches (include), exclusions, and the **proxy it sends traffic through** (or DIRECT/BLOCK).
+  Rules are checked top to bottom; the first matching rule decides. Several rules may share one
+  proxy. The **Proxies** tab only manages connections (add/edit/enable/ping).
+- Database v3: routes become standalone rules (name + target proxy). Existing proxies, rules and
+  every include/exclude entry are preserved; deleting a proxy deletes the rules that target it.
+
+### Fixed
+- **Every proxy showed the same rules.** `RouteEntity.toDomain()` filtered entries by list type
+  only, never by route id, so each route displayed every other route's entries. Entries are now
+  matched to their own rule.
+
 ## [0.3.1] — 2026-12-11
 
 ### Fixed

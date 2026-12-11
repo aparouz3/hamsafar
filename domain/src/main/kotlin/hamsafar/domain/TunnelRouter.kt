@@ -98,7 +98,7 @@ class TunnelRouter(
     }
 
     private fun decisionFor(route: TunnelRoute): RouteDecision = when (route.kind) {
-        RouteKind.PROXY -> RouteDecision.Proxy(route.id)
+        RouteKind.PROXY -> RouteDecision.Proxy(route.target)
         RouteKind.DIRECT -> RouteDecision.Direct
         RouteKind.BLOCK -> RouteDecision.Block
     }
@@ -111,7 +111,6 @@ class TunnelRouter(
     fun shadowedIncludeIds(): Set<String> {
         val out = HashSet<String>()
         for (i in compiled.indices) {
-            if (compiled[i].route.kind != RouteKind.PROXY) continue
             val higher = compiled.take(i).flatMap { c -> c.includes.map { it.entry } }
             if (higher.isEmpty()) continue
             for (c in compiled[i].includes) {

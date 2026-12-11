@@ -3,9 +3,8 @@ package hamsafar.domain
 import kotlinx.serialization.Serializable
 
 /**
- * A route is the unit that owns rules. PROXY routes wrap a proxy profile;
- * DIRECT and BLOCK are built-in pseudo-proxies with the same editor so the
- * user can express "this app goes direct" / "block this domain".
+ * Where a rule sends traffic: a proxy profile, or the built-in DIRECT/BLOCK
+ * pseudo-targets (no profile needed).
  */
 @Serializable
 enum class RouteKind { PROXY, DIRECT, BLOCK }
@@ -45,15 +44,36 @@ data class RuleEntry(
             ports.isEmpty() && protocols.isEmpty()
 }
 
+/**
+ * One user-visible rule: a name, the traffic it matches (include entries),
+ * what it must never match (exclude entries) and where matching traffic goes
+ * ([target] = proxy profile id, or [RouteIds.DIRECT] / [RouteIds.BLOCK]).
+ *
+ * Rules are evaluated in list order; the first rule whose include matches and
+ * whose excludes do not wins. Multiple rules may share one proxy.
+ *
+ * [target] defaults to [id] so routes from the v0.3 model (id == proxy id)
+ * and old JSON backups decode unchanged.
+ */
 @Serializable
 data class TunnelRoute(
     val id: String,
     val kind: RouteKind,
     val includes: List<RuleEntry> = emptyList(),
     val excludes: List<RuleEntry> = emptyList(),
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val name: String = "",
+    val target: String = id
 ) {
     val isPseudo: Boolean get() = kind != RouteKind.PROXY
+
+    /** Human label for the target when no proxy name is available. */
+    val targetLabel: String
+        get() = when (kind) {
+            RouteKind.DIRECT -> RouteIds.DIRECT
+            RouteKind.BLOCK -> RouteIds.BLOCK
+            RouteKind.PROXY -> target
+        }
 }
 
 /** Issues found while validating an entry; the UI maps these to strings. */

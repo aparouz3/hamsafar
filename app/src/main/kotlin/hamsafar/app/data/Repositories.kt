@@ -56,6 +56,12 @@ class RouteRepository(private val dao: RouteDao) {
         dao.deleteRoute(id)
     }
 
+    /** Removes every rule that sends traffic to [target] (deleted proxy). */
+    suspend fun deleteTargeting(target: String) {
+        dao.deleteEntriesTargeting(target)
+        dao.deleteRulesTargeting(target)
+    }
+
     suspend fun setEnabled(id: String, enabled: Boolean) = dao.setRouteEnabled(id, enabled)
 }
 

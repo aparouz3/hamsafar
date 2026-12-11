@@ -193,7 +193,7 @@ fun OverviewScreen(onBack: () -> Unit) {
         defaultAction = settings.defaultAction()
     )
     val shadowed = router.shadowedIncludeIds()
-    val titles = routes.associate { it.id to routeTitle(it, proxies) }
+    val titles = routes.associate { it.id to ruleTitle(it, proxies) }
 
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.overview_title), onBack) }) { padding ->
         Column(

@@ -9,16 +9,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RouteDao {
-    @Query("SELECT * FROM routes ORDER BY position ASC")
+    @Query("SELECT * FROM rules ORDER BY position ASC")
     suspend fun allRoutes(): List<RouteEntity>
 
-    @Query("SELECT * FROM routes ORDER BY position ASC")
+    @Query("SELECT * FROM rules ORDER BY position ASC")
     fun observeRoutes(): Flow<List<RouteEntity>>
 
-    @Query("SELECT * FROM route_entries")
+    @Query("SELECT * FROM rule_entries")
     suspend fun allEntries(): List<RouteEntryEntity>
 
-    @Query("SELECT * FROM route_entries")
+    @Query("SELECT * FROM rule_entries")
     fun observeEntries(): Flow<List<RouteEntryEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -33,20 +33,26 @@ interface RouteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEntries(entries: List<RouteEntryEntity>)
 
-    @Query("DELETE FROM routes")
+    @Query("DELETE FROM rules")
     suspend fun deleteAllRoutes()
 
-    @Query("DELETE FROM route_entries")
+    @Query("DELETE FROM rule_entries")
     suspend fun deleteAllEntries()
 
-    @Query("DELETE FROM route_entries WHERE routeId = :routeId")
+    @Query("DELETE FROM rule_entries WHERE routeId = :routeId")
     suspend fun deleteEntriesFor(routeId: String)
 
-    @Query("DELETE FROM routes WHERE id = :id")
+    @Query("DELETE FROM rules WHERE id = :id")
     suspend fun deleteRoute(id: String)
 
-    @Query("UPDATE routes SET enabled = :enabled WHERE id = :id")
+    @Query("UPDATE rules SET enabled = :enabled WHERE id = :id")
     suspend fun setRouteEnabled(id: String, enabled: Boolean)
+
+    @Query("DELETE FROM rule_entries WHERE routeId IN (SELECT id FROM rules WHERE target = :target)")
+    suspend fun deleteEntriesTargeting(target: String)
+
+    @Query("DELETE FROM rules WHERE target = :target")
+    suspend fun deleteRulesTargeting(target: String)
 
     /** Rewrites the whole routing table atomically; positions come from list order. */
     @Transaction

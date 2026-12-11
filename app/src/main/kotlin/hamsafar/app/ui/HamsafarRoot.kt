@@ -65,7 +65,6 @@ import hamsafar.domain.DefaultRoute
 import hamsafar.domain.DnsMode
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
-import hamsafar.domain.TunnelRoute
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -73,8 +72,9 @@ import java.util.UUID
 
 private sealed interface Screen {
     data object Home : Screen
-    data object Routes : Screen
-    data class RouteDetail(val routeId: String) : Screen
+    data object Rules : Screen
+    data class RuleDetail(val ruleId: String) : Screen
+    data object Proxies : Screen
     data class ProxyEdit(val profile: ProxyProfile?) : Screen
     data object Global : Screen
     data object Overview : Screen
@@ -85,9 +85,9 @@ private sealed interface Screen {
 /** Parent screen for the hardware back button; null means "exit". */
 private fun parentOf(screen: Screen): Screen? = when (screen) {
     Screen.Home -> null
-    Screen.Routes, Screen.Global, Screen.Overview, Screen.Settings, Screen.Permissions -> Screen.Home
-    is Screen.RouteDetail -> Screen.Routes
-    is Screen.ProxyEdit -> screen.profile?.let { Screen.RouteDetail(it.id) } ?: Screen.Routes
+    Screen.Rules, Screen.Proxies, Screen.Global, Screen.Overview, Screen.Settings, Screen.Permissions -> Screen.Home
+    is Screen.RuleDetail -> Screen.Rules
+    is Screen.ProxyEdit -> if (screen.profile == null) Screen.Proxies else Screen.RuleDetail(screen.profile.id)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -123,7 +123,8 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
 
     when (val s = screen) {
         Screen.Home -> HomeScreen(
-            onRoutes = { screen = Screen.Routes },
+            onRules = { screen = Screen.Rules },
+            onProxies = { screen = Screen.Proxies },
             onGlobal = { screen = Screen.Global },
             onOverview = { screen = Screen.Overview },
             onSettings = { screen = Screen.Settings },
@@ -131,24 +132,28 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
             onToggleVpn = onToggleVpn
         )
 
-        Screen.Routes -> RoutesScreen(
+        Screen.Rules -> RulesScreen(
             onBack = { screen = Screen.Home },
-            onEditRoute = { screen = Screen.RouteDetail(it) },
-            onAddProxy = { screen = Screen.ProxyEdit(null) },
+            onEditRule = { screen = Screen.RuleDetail(it) },
+            onOpenProxies = { screen = Screen.Proxies },
             onOpenOverview = { screen = Screen.Overview }
         )
 
-        is Screen.RouteDetail -> RouteDetailScreen(
-            routeId = s.routeId,
-            onBack = { screen = Screen.Routes },
+        is Screen.RuleDetail -> RuleDetailScreen(
+            ruleId = s.ruleId,
+            onBack = { screen = Screen.Rules },
             onEditProxy = { screen = Screen.ProxyEdit(it) }
+        )
+
+        Screen.Proxies -> ProxiesScreen(
+            onBack = { screen = Screen.Home },
+            onEditProxy = { screen = Screen.ProxyEdit(it) },
+            onOpenRules = { screen = Screen.Rules }
         )
 
         is Screen.ProxyEdit -> ProxyEditScreen(
             initial = s.profile,
-            onBack = {
-                screen = if (s.profile == null) Screen.Routes else Screen.RouteDetail(s.profile.id)
-            }
+            onBack = { screen = Screen.Proxies }
         )
 
         Screen.Global -> GlobalExclusionsScreen(
@@ -181,7 +186,8 @@ private fun restartTunnelIfRunning(context: Context) {
 
 @Composable
 private fun HomeScreen(
-    onRoutes: () -> Unit,
+    onRules: () -> Unit,
+    onProxies: () -> Unit,
     onGlobal: () -> Unit,
     onOverview: () -> Unit,
     onSettings: () -> Unit,
@@ -233,7 +239,11 @@ private fun HomeScreen(
                 )
             }
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = onRoutes, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onRules, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.rules_title))
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onProxies, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.proxies_title))
             }
             Spacer(Modifier.height(12.dp))
@@ -364,11 +374,6 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                             ).sanitized()
                             scope.launch {
                                 container.proxies.upsert(profile)
-                                // A new proxy needs its own (empty) route so it
-                                // shows up in the priority list and can carry rules.
-                                if (initial == null) {
-                                    container.routes.upsert(TunnelRoute(profile.id, hamsafar.domain.RouteKind.PROXY))
-                                }
                                 onBack()
                             }
                         }
@@ -391,7 +396,9 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                         confirmButton = {
                             TextButton(onClick = {
                                 scope.launch {
-                                    container.routes.delete(initial.id)
+                                    // Rules must never keep pointing at a
+                                    // proxy that no longer exists.
+                                    container.routes.deleteTargeting(initial.id)
                                     container.proxies.delete(initial.id)
                                     onBack()
                                 }

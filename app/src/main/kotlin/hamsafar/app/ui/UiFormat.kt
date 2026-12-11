@@ -11,12 +11,16 @@ import hamsafar.domain.TunnelRoute
 object UiFormat {
 
     /**
-     * Display name for a route: proxy name when known, the raw id as a
-     * fallback. Returns null for DIRECT/BLOCK so the UI can use its own
-     * (localized/untranslatable) label.
+     * Display name for a rule: its own name when the user set one, else the
+     * name of the proxy it targets. Returns null for DIRECT/BLOCK so the UI
+     * can use its own (localized/untranslatable) label.
      */
-    fun proxyName(route: TunnelRoute, proxies: List<ProxyProfile>): String? =
-        proxies.firstOrNull { it.id == route.id }?.name
+    fun ruleTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String? = when {
+        route.name.isNotBlank() -> route.name
+        route.kind == hamsafar.domain.RouteKind.PROXY ->
+            proxies.firstOrNull { it.id == route.target }?.name
+        else -> null
+    }
 
     /**
      * Compact one-line summary of an entry's conditions. [appsLabel] renders
