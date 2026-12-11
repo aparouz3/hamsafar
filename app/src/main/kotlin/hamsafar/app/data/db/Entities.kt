@@ -33,7 +33,10 @@ data class RouteEntity(
     val target: String,
     val kind: String,
     val position: Int,
-    val enabled: Boolean
+    val enabled: Boolean,
+
+    /** 1 = claims every flow no other route claimed (see TunnelRoute.fullInclude). */
+    val fullInclude: Boolean = false
 )
 
 /** One include/exclude entry belonging to a route. [listType] is INCLUDE or EXCLUDE. */

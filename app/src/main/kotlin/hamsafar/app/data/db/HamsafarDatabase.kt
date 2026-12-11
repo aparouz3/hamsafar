@@ -19,7 +19,7 @@ import hamsafar.domain.TunnelRoute
         RouteEntryEntity::class,
         GlobalExclusionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class HamsafarDatabase : RoomDatabase() {
@@ -32,8 +32,22 @@ abstract class HamsafarDatabase : RoomDatabase() {
 
         fun build(context: Context): HamsafarDatabase =
             Room.databaseBuilder(context.applicationContext, HamsafarDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
+
+        /**
+         * v5 adds the full-include flag: a route that claims every flow no
+         * other route claimed. Existing routes keep matching exactly as
+         * before (flag defaults to 0); the built-in DEFAULT route is created
+         * by the routes screen on first launch after the update.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `routes` ADD COLUMN `fullInclude` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
 
         /**
          * v3 named the two tables `rules` / `rule_entries`; v0.4.1 speaks of

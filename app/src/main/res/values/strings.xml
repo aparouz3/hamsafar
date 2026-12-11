@@ -117,6 +117,10 @@
     <string name="route_include_empty">Nothing here yet. Traffic only uses this route when an include matches.</string>
     <string name="route_exclude_empty">No exclusions.</string>
     <string name="route_builtin_direct">DIRECT (built-in)</string>
+    <string name="route_full_include">Full include</string>
+    <string name="route_full_include_hint">Takes every connection no other route matches. Its own include entries are ignored; excludes still apply.</string>
+    <string name="route_default_title">Full include (default)</string>
+    <string name="overview_full">Full include</string>
     <string name="route_builtin_block">BLOCK (built-in)</string>
     <string name="routes_priority_hint">Drag the handle to reorder. Order only matters when one connection matches more than one route: the first match wins.</string>
     <string name="route_loopback_hint">This proxy runs on this phone. Exclude the app that provides it (e.g. V2rayNG) under Global exclusions, otherwise its own uplink traffic loops back into this proxy.</string>

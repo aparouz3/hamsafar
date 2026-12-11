@@ -211,6 +211,7 @@ fun OverviewScreen(onBack: () -> Unit) {
                     OverviewScope.GLOBAL -> stringResource(R.string.overview_global)
                     OverviewScope.INCLUDE -> stringResource(R.string.overview_include)
                     OverviewScope.EXCLUDE -> stringResource(R.string.overview_exclude)
+                    OverviewScope.FULL -> stringResource(R.string.overview_full)
                     OverviewScope.DEFAULT -> stringResource(R.string.overview_default)
                 }
                 if (row.routeId != lastRoute || row.scope == OverviewScope.DEFAULT) {

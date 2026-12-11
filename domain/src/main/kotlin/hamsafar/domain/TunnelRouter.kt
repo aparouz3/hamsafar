@@ -40,7 +40,7 @@ data class RouteExplanation(
     val globalExclusion: Boolean = false
 )
 
-enum class OverviewScope { GLOBAL, INCLUDE, EXCLUDE, DEFAULT }
+enum class OverviewScope { GLOBAL, INCLUDE, EXCLUDE, FULL, DEFAULT }
 
 data class OverviewRow(
     val scope: OverviewScope,
@@ -52,11 +52,14 @@ data class OverviewRow(
  * The evaluation order, in one place:
  *
  *  0. global exclusions -> DIRECT, no route consulted
- *  a. routes in list order; first route that matches wins
+ *  a. specific routes in list order; first route that matches wins
  *  b. a route matches iff an include matches AND no exclude matches
  *  c. excluded matches skip the route and evaluation continues
  *  d. exclude beats include inside the same route
- *  e. nothing matched -> default action
+ *  e. fullInclude routes are evaluated last, wherever they sit in the list:
+ *     they claim every flow no specific route claimed (each route excludes
+ *     the entries of all other routes from itself), minus their own excludes
+ *  f. nothing matched -> default action
  */
 class TunnelRouter(
     routes: List<TunnelRoute>,
@@ -78,6 +81,8 @@ class TunnelRouter(
             excludes = route.excludes.map { CompiledRouteEntry(it) }
         )
     }
+    private val specificRoutes: List<CompiledRoute> = compiled.filter { !it.route.fullInclude }
+    private val fullIncludeRoutes: List<CompiledRoute> = compiled.filter { it.route.fullInclude }
 
     fun route(flow: FlowInfo): RouteDecision = explain(flow).decision
 
@@ -89,10 +94,16 @@ class TunnelRouter(
                 globalExclusion = true
             )
         }
-        for (c in compiled) {
+        for (c in specificRoutes) {
             val include = c.includes.firstOrNull { it.matches(flow) } ?: continue
             if (c.excludes.any { it.matches(flow) }) continue
             return RouteExplanation(decisionFor(c.route), c.route.id, include.entry.id)
+        }
+        for (c in fullIncludeRoutes) {
+            // Everything is included unless another route claimed it (pass
+            // above found nothing) or this route's own excludes carve it out.
+            if (c.excludes.any { it.matches(flow) }) continue
+            return RouteExplanation(decisionFor(c.route), c.route.id, null)
         }
         return RouteExplanation(defaultAction)
     }
@@ -110,10 +121,10 @@ class TunnelRouter(
      */
     fun shadowedIncludeIds(): Set<String> {
         val out = HashSet<String>()
-        for (i in compiled.indices) {
-            val higher = compiled.take(i).flatMap { c -> c.includes.map { it.entry } }
+        for (i in specificRoutes.indices) {
+            val higher = specificRoutes.take(i).flatMap { c -> c.includes.map { it.entry } }
             if (higher.isEmpty()) continue
-            for (c in compiled[i].includes) {
+            for (c in specificRoutes[i].includes) {
                 if (higher.any { covers(it, c.entry) }) out += c.entry.id
             }
         }
@@ -125,7 +136,11 @@ class TunnelRouter(
         val rows = ArrayList<OverviewRow>()
         for (g in globals) rows += OverviewRow(OverviewScope.GLOBAL, null, g.entry)
         for (c in compiled) {
-            for (e in c.includes) rows += OverviewRow(OverviewScope.INCLUDE, c.route.id, e.entry)
+            if (c.route.fullInclude) {
+                rows += OverviewRow(OverviewScope.FULL, c.route.id, null)
+            } else {
+                for (e in c.includes) rows += OverviewRow(OverviewScope.INCLUDE, c.route.id, e.entry)
+            }
             for (e in c.excludes) rows += OverviewRow(OverviewScope.EXCLUDE, c.route.id, e.entry)
         }
         rows += OverviewRow(OverviewScope.DEFAULT, null, null)

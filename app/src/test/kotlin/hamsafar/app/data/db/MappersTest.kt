@@ -44,7 +44,8 @@ class MappersTest {
                 )
             ),
             excludes = listOf(RouteEntry(id = "e1", domains = listOf("ads.example")), RouteEntry(id = "e2")),
-            enabled = false
+            enabled = false,
+            fullInclude = true
         )
         val parts = route.toEntities(position = 3)
         val routeRow = parts.first() as RouteEntity
@@ -58,6 +59,7 @@ class MappersTest {
         assertEquals(route, back)
         assertEquals(listOf("e1", "e2"), back.excludes.map { it.id })
         assertEquals("1.2.3.4:443", back.includes.first().targets.first())
+        assertTrue(back.fullInclude)
     }
 
     @Test

@@ -96,8 +96,9 @@ fun RoutesScreen(
     val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
     var showNewRoute by remember { mutableStateOf(false) }
 
-    // DIRECT/BLOCK are built-in containers and always exist; proxy routes are
-    // created by the user.
+    // DIRECT/BLOCK/DEFAULT are built-in containers and always exist; proxy
+    // routes are created by the user. DEFAULT is the full-include catch-all:
+    // everything the other routes did not claim goes through it.
     LaunchedEffect(routes) {
         val have = routes.map { it.id }.toSet()
         if (RouteIds.DIRECT !in have) {
@@ -105,6 +106,11 @@ fun RoutesScreen(
         }
         if (RouteIds.BLOCK !in have) {
             container.routes.upsert(TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK))
+        }
+        if (RouteIds.DEFAULT !in have) {
+            container.routes.upsert(
+                TunnelRoute(RouteIds.DEFAULT, RouteKind.DIRECT, fullInclude = true)
+            )
         }
     }
 
@@ -188,9 +194,15 @@ fun RoutesScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    routeTargetLabel(route, proxies) + " · " +
-                                        stringResource(R.string.route_include) + ": " + route.includes.size +
-                                        " · " + stringResource(R.string.route_exclude) + ": " + route.excludes.size,
+                                    if (route.fullInclude) {
+                                        routeTargetLabel(route, proxies) + " · " +
+                                            stringResource(R.string.route_full_include) +
+                                            " · " + stringResource(R.string.route_exclude) + ": " + route.excludes.size
+                                    } else {
+                                        routeTargetLabel(route, proxies) + " · " +
+                                            stringResource(R.string.route_include) + ": " + route.includes.size +
+                                            " · " + stringResource(R.string.route_exclude) + ": " + route.excludes.size
+                                    },
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -235,7 +247,8 @@ fun RoutesScreen(
 /** Route display name: user name, else the proxy it targets, else DIRECT/BLOCK. */
 @Composable
 internal fun routeTitle(route: TunnelRoute, proxies: List<ProxyProfile>): String =
-    UiFormat.routeTitle(route, proxies) ?: route.id
+    UiFormat.routeTitle(route, proxies)
+        ?: if (route.fullInclude) stringResource(R.string.route_default_title) else route.id
 
 /** Where this route sends traffic, localized. */
 @Composable
@@ -450,6 +463,28 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                 }
             }
 
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.route_full_include),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        stringResource(R.string.route_full_include_hint),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Switch(
+                    checked = route.fullInclude,
+                    onCheckedChange = { on ->
+                        scope.launch {
+                            container.routes.upsert(route.copy(fullInclude = on))
+                        }
+                    }
+                )
+            }
+
             if (route.kind == RouteKind.PROXY) {
                 val profile = proxies.firstOrNull { it.id == route.target }
                 Spacer(Modifier.height(12.dp))
@@ -493,7 +528,7 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                 modifier = Modifier.padding(vertical = 8.dp)
             )
 
-            EntrySection(
+            if (!route.fullInclude) EntrySection(
                 title = stringResource(R.string.route_include),
                 empty = stringResource(R.string.route_include_empty),
                 entries = route.includes,

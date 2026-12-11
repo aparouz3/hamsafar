@@ -3,6 +3,22 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.6.0] — 2026-12-11
+
+### Added — full-include routes ("everything else")
+- New `fullInclude` flag on routes (DB v5, `ALTER TABLE ... ADD COLUMN`, existing routes unchanged).
+  A full-include route claims **every flow no other route claimed**, wherever it sits in the list —
+  specific routes are always evaluated first, so a full-include route can never shadow a specific
+  one. Its own include entries are ignored; its own excludes still carve flows out.
+- A built-in **`@default` DIRECT route with full-include is created on first launch** of this
+  version (same pattern as the existing DIRECT/BLOCK containers, and deletable like them).
+  The "everything else" path is now a named route instead of falling through to the global
+  default action in Settings.
+- Togglable from the route detail screen ("Full include"); the route list shows the marker, and
+  the routing overview lists full-include routes with their own scope.
+- Priority is unchanged for specific routes: first match wins, disjoint routes still run in
+  parallel.
+
 ## [0.5.0] — 2026-12-11
 
 ### Fixed — tunnel still carried no traffic ("you're offline")

@@ -117,6 +117,10 @@
     <string name="route_include_empty">خالی است. ترافیک فقط وقتی از این مسیر می‌رود که یک قاعدهٔ ارسال مطابقت کند.</string>
     <string name="route_exclude_empty">استثنایی نیست.</string>
     <string name="route_builtin_direct">مستقیم (توکار)</string>
+    <string name="route_full_include">شامل همه</string>
+    <string name="route_full_include_hint">هر اتصالی را که هیچ route دیگری نمی‌گیرد برمی‌دارد. entryهای include خودش نادیده گرفته می‌شوند؛ excludeها هنوز اعمال می‌شوند.</string>
+    <string name="route_default_title">شامل همه (پیش‌فرض)</string>
+    <string name="overview_full">شامل همه</string>
     <string name="route_builtin_block">مسدود (توکار)</string>
     <string name="routes_priority_hint">با دستگیره جابه‌جا کنید. ترتیب فقط وقتی مهم است که یک اتصال با بیش از یک مسیر جور دربیاید؛ آن‌وقت اولین مسیر برنده است.</string>
     <string name="route_move_up">بالا</string>

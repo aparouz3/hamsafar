@@ -24,7 +24,8 @@ class ExportImportTest {
                 excludes = listOf(RouteEntry(id = "e2", domains = listOf("ads.example.com")))
             ),
             TunnelRoute(RouteIds.DIRECT, RouteKind.DIRECT),
-            TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK)
+            TunnelRoute(RouteIds.BLOCK, RouteKind.BLOCK),
+            TunnelRoute(RouteIds.DEFAULT, RouteKind.DIRECT, fullInclude = true)
         )
         val global = listOf(RouteEntry(id = "g1", targets = listOf("192.168.0.0/16")))
         val text = ExportCodec.export(listOf(proxy), routes, global)

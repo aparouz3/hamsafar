@@ -13,6 +13,9 @@ object RouteIds {
     const val DIRECT = "DIRECT"
     const val BLOCK = "BLOCK"
 
+    /** Built-in catch-all route: takes everything the other routes did not claim. */
+    const val DEFAULT = "@default"
+
     /** Owner id for the global-exclusion list (not a route). */
     const val GLOBAL = "@global"
 }
@@ -63,7 +66,16 @@ data class TunnelRoute(
     val excludes: List<RouteEntry> = emptyList(),
     val enabled: Boolean = true,
     val name: String = "",
-    val target: String = id
+    val target: String = id,
+
+    /**
+     * Full include: this route claims every flow except the ones another
+     * route already claimed. Its own [includes] are ignored (everything is
+     * included); its own [excludes] still carve holes in that claim. Used
+     * by the built-in DEFAULT route so "everything else" has a named home
+     * instead of falling through to the global default action.
+     */
+    val fullInclude: Boolean = false
 ) {
     val isPseudo: Boolean get() = kind != RouteKind.PROXY
 

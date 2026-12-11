@@ -39,6 +39,48 @@ class TunnelRouterTest {
     }
 
     @Test
+    fun fullIncludeTakesLeftoversRegardlessOfPosition() {
+        val specific = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1", apps = listOf("com.example.app")))
+        )
+        val full = TunnelRoute(
+            RouteIds.DEFAULT, RouteKind.PROXY, target = "p9", fullInclude = true
+        )
+        // Full-include first in the list still loses to the specific route.
+        val router = TunnelRouter(listOf(full, specific))
+        assertEquals(RouteDecision.Proxy("a"), router.route(flow()))
+        assertEquals(RouteDecision.Proxy("p9"), router.route(flow(pkg = "com.other.app")))
+        val expl = router.explain(flow(pkg = "com.other.app"))
+        assertEquals(RouteIds.DEFAULT, expl.routeId)
+    }
+
+    @Test
+    fun fullIncludeRespectsOwnExcludes() {
+        val full = TunnelRoute(
+            RouteIds.DEFAULT, RouteKind.PROXY, target = "p9",
+            excludes = listOf(entry("x1", domains = listOf("ads.example.com"))),
+            fullInclude = true
+        )
+        val router = TunnelRouter(listOf(full), defaultAction = RouteDecision.Block)
+        assertEquals(RouteDecision.Proxy("p9"), router.route(flow(domain = "www.example.com")))
+        assertEquals(RouteDecision.Block, router.route(flow(domain = "ads.example.com")))
+    }
+
+    @Test
+    fun fullIncludeNeverShadowsSpecificRoutes() {
+        val full = TunnelRoute(RouteIds.DEFAULT, RouteKind.PROXY, target = "p9", fullInclude = true)
+        val specific = TunnelRoute(
+            "a", RouteKind.PROXY,
+            includes = listOf(entry("a1", apps = listOf("com.example.app")))
+        )
+        // Even with full-include first, the specific route's entry is reachable.
+        val router = TunnelRouter(listOf(full, specific))
+        assertTrue(router.shadowedIncludeIds().isEmpty())
+        assertEquals(RouteDecision.Proxy("a"), router.route(flow()))
+    }
+
+    @Test
     fun noMatchFallsToDefault() {
         val router = TunnelRouter(emptyList(), defaultAction = RouteDecision.Block)
         assertEquals(RouteDecision.Block, router.route(flow()))
