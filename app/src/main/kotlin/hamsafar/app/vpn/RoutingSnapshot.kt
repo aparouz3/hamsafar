@@ -45,6 +45,13 @@ class RoutingSnapshot(
     fun isSinkholeV6(ip: String): Boolean = sinkhole.isSuspectV6(ip)
 
     /**
+     * True when learning a flow's SNI could change its route (a domain-scoped
+     * include is in play). Real-IP destinations carry no fake-map name, so the
+     * engine must sniff the ClientHello before deciding.
+     */
+    fun needsSni(flow: FlowInfo): Boolean = router.needsSni(flow)
+
+    /**
      * First enabled proxy in the list; the poisoned-DNS fallback target when
      * the route says DIRECT but the destination is a dead sinkhole.
      */

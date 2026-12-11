@@ -230,4 +230,48 @@ class TunnelRouterTest {
         assertEquals("a1", e.matchedEntryId)
         assertEquals(RouteDecision.Proxy("a"), e.decision)
     }
+
+    // ------------------------------------------------------------- needsSni
+
+    @Test
+    fun needsSniTrueForUnknownDomainOnMatchingConditions() {
+        val route = TunnelRoute(
+            "ai", RouteKind.PROXY, target = "p1",
+            includes = listOf(entry("ai1", apps = listOf("com.example.app"), domains = listOf("claude.ai")))
+        )
+        val router = TunnelRouter(listOf(route))
+        // Real-IP flow, domain unknown: SNI could flip the route.
+        assertTrue(router.needsSni(flow(domain = null)))
+        // App does not match: no point reading the ClientHello.
+        assertEquals(false, router.needsSni(flow(pkg = "com.other.app", domain = null)))
+    }
+
+    @Test
+    fun needsSniFalseWithoutDomainRules() {
+        val route = TunnelRoute("a", RouteKind.PROXY, listOf(entry("a1")))
+        val router = TunnelRouter(listOf(route))
+        assertEquals(false, router.needsSni(flow(domain = null)))
+    }
+
+    @Test
+    fun needsSniRespectsPortConditions() {
+        val route = TunnelRoute(
+            "ai", RouteKind.PROXY, target = "p1",
+            includes = listOf(RouteEntry(id = "ai1", domains = listOf("claude.ai"), ports = listOf("443")))
+        )
+        val router = TunnelRouter(listOf(route))
+        assertTrue(router.needsSni(flow(port = 443, domain = null)))
+        assertEquals(false, router.needsSni(flow(port = 80, domain = null)))
+    }
+
+    @Test
+    fun needsSniIgnoresIpTargetsForSinkholeFlows() {
+        val route = TunnelRoute(
+            "ai", RouteKind.PROXY, target = "p1",
+            includes = listOf(RouteEntry(id = "ai1", domains = listOf("claude.ai"), targets = listOf("1.1.1.1")))
+        )
+        val router = TunnelRouter(listOf(route), isSinkhole = { it == "10.10.34.36" })
+        assertTrue(router.needsSni(flow(ip = "1.1.1.1", domain = null)))
+        assertEquals(false, router.needsSni(flow(ip = "10.10.34.36", domain = null)))
+    }
 }

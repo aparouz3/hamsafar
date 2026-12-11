@@ -69,6 +69,7 @@ class TunnelEngine(
          *  as a hang on dead sinkhole IPs; 7 s fails fast, still enough on 2G. */
         private const val DIAL_TIMEOUT_MS = 7_000
         private const val STATS_MS = 30_000L
+        private fun isTlsPort(port: Int) = port == 443 || port == 8443
     }
 
     /** Counters printed every 30 s so the next device log is decisive. */
@@ -89,6 +90,7 @@ class TunnelEngine(
     private val running = AtomicBoolean(false)
     private var v6DropCount = 0
     private val writeQueue = LinkedBlockingQueue<ByteArray>(WRITE_QUEUE)
+    private val lastWriteDropLogMs = java.util.concurrent.atomic.AtomicLong(0L)
     private val tcpFlows = ConcurrentHashMap<FlowKey, TcpFlow>()
     private val udpFlows = ConcurrentHashMap<FlowKey, UdpFlow>()
     // Dialing blocks on DNS resolution and the proxy handshake, so the pool
@@ -371,7 +373,12 @@ class TunnelEngine(
     private fun writeTun(packet: ByteArray) {
         if (!writeQueue.offer(packet)) {
             // Queue full: drop the newest packet, the stack retransmits.
-            log("write queue full, dropping packet")
+            // A burst can drop hundreds per second; log at most once a second.
+            val now = System.currentTimeMillis()
+            val last = lastWriteDropLogMs.get()
+            if (now - last >= 1000 && lastWriteDropLogMs.compareAndSet(last, now)) {
+                log("write queue full, dropping packet (rate-limited)")
+            }
         }
     }
 
@@ -424,6 +431,12 @@ class TunnelEngine(
         /** Bytes the client sent before the upstream dial finished. */
         private var pending: java.io.ByteArrayOutputStream? = null
         private var pendingDialStarted = false
+        /**
+         * True when the pending buffer was opened to read the SNI of a
+         * real-IP flow (not a sinkhole). A non-TLS ClientHello then falls
+         * back to routing by IP instead of an RST.
+         */
+        private var pendingBySni = false
         /** Buffered DNS-over-TCP stream when the flow targets the fake resolver. */
         private var dnsTcp: java.io.ByteArrayOutputStream? = null
 
@@ -493,6 +506,29 @@ class TunnelEngine(
                 }
                 return
             }
+            if (flow.domain == null && HostResolver.isFakeIp(key.dstIp)) {
+                // Fake-pool address with no live mapping (a restart cleared the
+                // map): dialing 198.18.x.x only burns the 7 s timeout. RST now
+                // so the client retries with fresh DNS.
+                log("stale fake ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (RST)")
+                sendRstToClient()
+                finishQuietly()
+                return
+            }
+            if (flow.domain == null && isTlsPort(key.dstPort) && snapshot.needsSni(flow)) {
+                // Real-IP destination and a domain-scoped include could apply:
+                // the route depends on the SNI, which only the ClientHello
+                // carries. Buffer it, then route by host.
+                log("sni wait ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (domain rules in play)")
+                pendingBySni = true
+                startPendingSni()
+                return
+            }
+            connect(flow, explained)
+        }
+
+        /** Applies [explained] to a flow: proxy chain, direct, or block. */
+        private fun connect(flow: FlowInfo, explained: hamsafar.domain.RouteExplanation) {
             when (val decision = explained.decision) {
                 RouteDecision.Block -> {
                     log("block TCP ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
@@ -676,9 +712,23 @@ class TunnelEngine(
                 TlsSni.Result.Incomplete -> Unit
 
                 TlsSni.Result.NotTls -> {
-                    log("sinkhole flow not TLS ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
-                    sendRstToClient()
-                    finishQuietly()
+                    if (pendingBySni) {
+                        // Real-IP flow that was not TLS after all (or a
+                        // ClientHello without SNI): route it by IP.
+                        log("sni miss ${key.dstIp}:${key.dstPort} client:${key.srcPort} (not TLS)")
+                        pendingDialStarted = true
+                        try {
+                            dialers.execute { dialNoDomain() }
+                        } catch (e: Exception) {
+                            log("dial rejected: ${e.message}")
+                            sendRstToClient()
+                            finishQuietly()
+                        }
+                    } else {
+                        log("sinkhole flow not TLS ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
+                        sendRstToClient()
+                        finishQuietly()
+                    }
                 }
             }
         }
@@ -735,6 +785,25 @@ class TunnelEngine(
                     }
                 }
             }
+        }
+
+        /** SNI sniff found no TLS/SNI: route the flow by destination IP. */
+        private fun dialNoDomain() {
+            if (dead.get()) return
+            val flow = flowInfo(key, FlowInfo.Protocol.TCP)
+            val explained = snapshot.explain(flow)
+            val matched = explained.matchedEntryId
+                ?: if (explained.globalExclusion) "global-exclusion"
+                else if (explained.routeId != null) "full-include" else "default"
+            log(
+                "decide by-ip ${flow.dstIp}:${flow.dstPort}" +
+                    " uid=${flow.packageName ?: flow.uid}" +
+                    " -> ${explained.decision}" +
+                    (explained.routeId?.let { " route=$it" } ?: "") +
+                    (if (explained.globalExclusion) " global-exclusion" else "") +
+                    " matched=$matched"
+            )
+            connect(flow, explained)
         }
 
         /** Socket is connected and tunneled; answers the client's SYN. */

@@ -3,6 +3,25 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.7] — 2026-12-11
+
+### Fixed — domain-scoped routes never matched on real-IP destinations
+Device log (v0.7.6) showed `claude.ai` resolving to its real IP (`160.79.104.10`), then
+`decide ... domain=- src=none` and `Direct route=@default matched=full-include`: the SNI was
+never read, so a second route keyed on `claude.ai` / `chatgpt.com` could not match and the
+full-include route claimed the flow.
+- The engine now sniffs the TLS ClientHello for **any** flow whose destination IP has no
+  fake-map name, on ports 443/8443, when the router reports that a domain-scoped include
+  could apply (`TunnelRouter.needsSni`). The route is then decided by the SNI host
+  (`decide host ... src=sni`).
+- Non-TLS traffic (or a ClientHello without SNI) is no longer RST on this path: it falls
+  back to routing by destination IP (`decide by-ip ...`). Sinkhole flows keep the old
+  behaviour.
+- A fake-pool destination with no live map (map cleared by an engine restart) is reset
+  at once (`stale fake ... (RST)`) instead of burning the 7 s dial timeout on 198.18.x.x.
+- `write queue full, dropping packet` is rate-limited to one line per second; the flood
+  buried the useful log lines.
+
 ## [0.7.6] — 2026-12-11
 
 ### Fixed — YouTube / x.com / WhatsApp still failed on ROUTED DNS mode

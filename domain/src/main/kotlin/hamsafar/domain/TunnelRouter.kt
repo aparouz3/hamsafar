@@ -18,16 +18,24 @@ class CompiledRouteEntry(val entry: RouteEntry) {
      * App-only and domain-only conditions still apply.
      */
     fun matches(flow: FlowInfo, ignoreIpRules: Boolean = false): Boolean {
+        if (entry.domains.isNotEmpty()) {
+            val domain = flow.domain ?: return false
+            if (entry.domains.none { DomainMatcher.matches(domain, it) }) return false
+        }
+        return withoutDomain(flow, ignoreIpRules)
+    }
+
+    /**
+     * Every condition except the domain list. Used by [TunnelRouter.needsSni]
+     * to decide whether learning the SNI could change this flow's route.
+     */
+    fun withoutDomain(flow: FlowInfo, ignoreIpRules: Boolean = false): Boolean {
         if (!entry.enabled) return false
         if (ignoreIpRules && entry.targets.isNotEmpty()) return false
         if (entry.protocols.isNotEmpty() && flow.protocol !in entry.protocols) return false
         if (entry.apps.isNotEmpty() &&
             (flow.packageName == null || flow.packageName !in entry.apps)
         ) return false
-        if (entry.domains.isNotEmpty()) {
-            val domain = flow.domain ?: return false
-            if (entry.domains.none { DomainMatcher.matches(domain, it) }) return false
-        }
         if (entry.targets.isNotEmpty()) {
             if (targets.isEmpty()) return false
             if (targets.none { it.matches(flow.dstIp, flow.dstPort) }) return false
@@ -96,6 +104,21 @@ class TunnelRouter(
     private val fullIncludeRoutes: List<CompiledRoute> = compiled.filter { it.route.fullInclude }
 
     fun route(flow: FlowInfo): RouteDecision = explain(flow).decision
+
+    /**
+     * True when this flow's route could change if its TLS SNI were known:
+     * some enabled include entry is domain-scoped and every other condition
+     * already matches. The engine uses this to decide whether to read the
+     * ClientHello before dialing (real-IP destinations have no fake-map name).
+     */
+    fun needsSni(flow: FlowInfo): Boolean {
+        val poisoned = isSinkhole(flow.dstIp)
+        return compiled.any { c ->
+            c.includes.any { e ->
+                e.entry.domains.isNotEmpty() && e.withoutDomain(flow, poisoned)
+            }
+        }
+    }
 
     fun explain(flow: FlowInfo): RouteExplanation {
         // Sinkhole destinations bypass every IP-based condition; only app and
