@@ -14,6 +14,7 @@ import hamsafar.domain.net.IpPacket
 import hamsafar.domain.net.ProxyDialException
 import hamsafar.domain.net.Socks5
 import hamsafar.domain.net.TcpRelay
+import hamsafar.domain.net.TlsSni
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -58,6 +59,7 @@ class TunnelEngine(
 ) {
     companion object {
         const val MTU = 1500
+        private const val MAX_PENDING_BYTES = 16384
         private const val MAX_READ = 32767
         private const val WRITE_QUEUE = 512
         private const val DNS_TTL_SEC = 3600
@@ -383,6 +385,12 @@ class TunnelEngine(
         private var relay: TcpRelay? = null
         private var socket: Socket? = null
         private val dead = AtomicBoolean(false)
+        private var sentBytes = 0L
+        private var recvBytes = 0L
+
+        /** Bytes the client sent before the upstream dial finished. */
+        private var pending: java.io.ByteArrayOutputStream? = null
+        private var pendingDialStarted = false
 
         fun start() {
             bumpFlows(1)
@@ -417,9 +425,16 @@ class TunnelEngine(
                     (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?")
             )
             if (isSinkholeAddress(key.dstIp)) {
-                log("drop suspect sinkhole flow ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
-                sendRstToClient()
-                finishQuietly()
+                if (key.dstPort == 443 || key.dstPort == 8443) {
+                    // DNS for this host was poisoned (ISP intercept). Do not RST:
+                    // read the TLS ClientHello and dial the SNI host instead.
+                    log("sinkhole SNI wait ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    startPendingSni()
+                } else {
+                    log("drop suspect sinkhole flow ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    sendRstToClient()
+                    finishQuietly()
+                }
                 return
             }
             if (key.dstIp == fakeDnsAddress && key.dstPort != 53) {
@@ -457,8 +472,7 @@ class TunnelEngine(
         }
 
         /** Tries [chain] in order; the fallback proxy covers a dead primary. */
-        private fun dialProxy(chain: List<ProxyProfile>, flow: FlowInfo) {
-            val target = hostFor(key)
+        private fun dialProxy(chain: List<ProxyProfile>, flow: FlowInfo, target: String = hostFor(key)) {
             var last: Exception? = null
             for ((index, profile) in chain.withIndex()) {
                 var s: Socket? = null
@@ -485,7 +499,7 @@ class TunnelEngine(
             }
         }
 
-        private fun dialDirect(flow: FlowInfo) {
+        private fun dialDirect(flow: FlowInfo, target: String = hostFor(key)) {
             var s: Socket? = null
             try {
                 s = newDialSocket()
@@ -494,7 +508,6 @@ class TunnelEngine(
                 // the socket must connect to the real name, not the placeholder.
                 // The system resolver is fake while this VPN owns the network,
                 // so names go through the protected resolver, never getByName.
-                val target = hostFor(key)
                 val directAddr = resolver.resolveAddress(target)
                     ?: throw ProxyDialException("cannot resolve $target")
                 s.connect(InetSocketAddress(directAddr, key.dstPort), DIAL_TIMEOUT_MS)
@@ -508,6 +521,78 @@ class TunnelEngine(
             }
         }
 
+        /**
+         * Sinkhole path: answer the SYN now and relay nothing upstream yet.
+         * The client's first bytes are the TLS ClientHello; once the SNI is
+         * known we dial the real host through the normal route table.
+         */
+        private fun startPendingSni() {
+            synchronized(lock) {
+                if (dead.get()) return
+                pending = java.io.ByteArrayOutputStream(8192)
+                relay = TcpRelay(
+                    flow = key,
+                    clientIsn = synSeq,
+                    mtu = MTU,
+                    sink = this,
+                    emit = { packet -> writeTun(packet) }
+                )
+            }
+        }
+
+        /** Called under [lock] for every client byte while no socket exists. */
+        private fun maybeDialPending() {
+            if (pendingDialStarted) return
+            val p = pending ?: return
+            val buf = p.toByteArray()
+            when (val r = TlsSni.parse(buf, buf.size)) {
+                is TlsSni.Result.Found -> {
+                    pendingDialStarted = true
+                    log("sni ${r.name} from ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
+                    try {
+                        dialers.execute { dialPendingHost(r.name) }
+                    } catch (e: Exception) {
+                        log("dial rejected: ${e.message}")
+                        sendRstToClient()
+                        finishQuietly()
+                    }
+                }
+
+                TlsSni.Result.Incomplete -> Unit
+
+                TlsSni.Result.NotTls -> {
+                    log("sinkhole flow not TLS ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
+                    sendRstToClient()
+                    finishQuietly()
+                }
+            }
+        }
+
+        /** Dials the host recovered from the ClientHello, then flushes pending bytes. */
+        private fun dialPendingHost(host: String) {
+            if (dead.get()) return
+            val flow = flowInfo(key, FlowInfo.Protocol.TCP).copy(domain = host)
+            val explained = snapshot.explain(flow)
+            log(
+                "decide host $host ${flow.dstIp}:${flow.dstPort} -> ${explained.decision}" +
+                    (explained.routeId?.let { " route=$it" } ?: "")
+            )
+            when (val d = explained.decision) {
+                RouteDecision.Block -> {
+                    log("block host $host")
+                    sendRstToClient()
+                    finishQuietly()
+                }
+
+                is RouteDecision.Proxy -> {
+                    val chain = proxyChain(snapshot, d)
+                    if (chain.isEmpty()) dialDirect(flow, host) else dialProxy(chain, flow, host)
+                }
+
+                RouteDecision.Direct -> dialDirect(flow, host)
+            }
+        }
+
         /** Socket is connected and tunneled; answers the client's SYN. */
         private fun attachSocket(s: Socket, what: String) {
             synchronized(lock) {
@@ -516,6 +601,23 @@ class TunnelEngine(
                     return
                 }
                 socket = s
+                val flush = pending
+                if (flush != null && flush.size() > 0) {
+                    try {
+                        s.getOutputStream().let { out ->
+                            out.write(flush.toByteArray())
+                            out.flush()
+                            sentBytes += flush.size()
+                        }
+                    } catch (e: IOException) {
+                        log("flush pending failed ${key.dstIp}:${key.dstPort}: ${e.message}")
+                        closeQuietly(s)
+                        socket = null
+                        pending = null
+                        return
+                    }
+                }
+                pending = null
                 relay = TcpRelay(
                     flow = key,
                     clientIsn = synSeq,
@@ -536,6 +638,7 @@ class TunnelEngine(
                     val n = ins.read(buf)
                     if (n < 0) break
                     if (n == 0) continue
+                    recvBytes += n
                     synchronized(lock) { relay?.onUpstreamData(buf, 0, n) }
                 }
             } catch (_: IOException) {
@@ -548,10 +651,26 @@ class TunnelEngine(
 
         // TcpRelay.Sink
         override fun write(data: ByteArray, off: Int, len: Int) {
+            val s = socket
+            if (s == null) {
+                // No upstream yet: this is the sinkhole/SNI path, so keep the
+                // client's bytes until the ClientHello names the real host.
+                val p = pending
+                if (p == null || p.size() > MAX_PENDING_BYTES) {
+                    log("sinkhole flow gave up waiting for SNI ${key.dstIp}:${key.dstPort}")
+                    sendRstToClient()
+                    finishQuietly()
+                    return
+                }
+                p.write(data, off, len)
+                maybeDialPending()
+                return
+            }
             try {
-                socket?.getOutputStream()?.let { out ->
+                s.getOutputStream().let { out ->
                     out.write(data, off, len)
                     out.flush()
+                    sentBytes += len
                 }
             } catch (e: IOException) {
                 log("upstream write failed: ${e.message}")
@@ -720,7 +839,9 @@ class TunnelEngine(
     private fun answerDns(p: IpPacket.Parsed, dg: IpPacket.Udp, payload: ByteArray, raw: ByteArray) {
         val q = DnsCodec.parseQuery(raw, dg.payloadOffset, dg.payloadLength)
         if (q == null) {
-            log("malformed DNS query dropped")
+            val head = raw.copyOfRange(dg.payloadOffset, minOf(raw.size, dg.payloadOffset + 24))
+                .joinToString("") { "%02x".format(it) }
+            log("dns-drop malformed len=${dg.payloadLength} head=$head")
             return
         }
         when (snapshot.settings.dnsMode) {
@@ -732,6 +853,7 @@ class TunnelEngine(
                 // absolute offset into the IP buffer. Rebase it.
                 val localQ = q.copy(endOffset = q.endOffset - dg.payloadOffset)
                 val resp = DnsCodec.buildResponse(payload, payload.size, localQ, addr, DNS_TTL_SEC)
+                log("dns-ans ${q.name} t=${q.type} ip=${addr ?: "-"} size=${resp.size}")
                 writeTun(
                     IpPacket.buildUdp(
                         srcIp = p.dstIp, dstIp = p.srcIp,
