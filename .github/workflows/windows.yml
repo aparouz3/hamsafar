@@ -51,12 +51,16 @@ jobs:
           $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $env:WINTUN_ZIP_SHA256) { throw "wintun zip sha256 mismatch: $actual" }
           Expand-Archive $zip -DestinationPath wintun-extract
-          $dll = "wintun-extract\bin\amd64\wintun.dll"
-          $dllHash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
+          $dll = Get-ChildItem wintun-extract -Recurse -Filter wintun.dll |
+            Where-Object { $_.FullName -match '\\amd64\\' } | Select-Object -First 1
+          if (-not $dll) { throw "wintun.dll (amd64) not found in the archive" }
+          $dllHash = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLower()
           if ($dllHash -ne $env:WINTUN_DLL_SHA256) { throw "wintun.dll sha256 mismatch: $dllHash" }
           New-Item -ItemType Directory -Force desktop\appResources | Out-Null
-          Copy-Item $dll desktop\appResources\wintun.dll
-          Copy-Item "wintun-extract\LICENSE.txt" "desktop\appResources\WINTUN-LICENSE.txt"
+          Copy-Item $dll.FullName desktop\appResources\wintun.dll
+          $lic = Get-ChildItem wintun-extract -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if (-not $lic) { throw "LICENSE.txt not found in the wintun archive" }
+          Copy-Item $lic.FullName "desktop\appResources\WINTUN-LICENSE.txt"
           Copy-Item NOTICE "desktop\appResources\NOTICE.txt"
           Copy-Item LICENSE "desktop\appResources\LICENSE.txt"
           Write-Host "wintun.dll verified: $dllHash"

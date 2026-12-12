@@ -96,8 +96,11 @@ class LanProxyServerTest {
 
     private fun client(port: Int): Socket =
         Socket().apply {
-            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5000)
-            soTimeout = 5000
+            // Generous timeouts: loopback connects are instant, but CI runs
+            // this suite on a loaded shared runner and a 5 s connect budget
+            // produced spurious SocketTimeoutException failures.
+            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 15_000)
+            soTimeout = 15_000
             tcpNoDelay = true
         }
 
