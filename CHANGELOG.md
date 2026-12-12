@@ -3,6 +3,17 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.9] — 2026-12-12
+
+### Fixed — a dead proxy profile stalled every new flow for 7 s
+Device log showed a route whose target profile was a local SOCKS that never
+answered (`failed to connect to /127.0.0.1 (port 10807) ... after 7000ms`).
+Every new flow re-tried it, so each connection (and each of the 24 dial threads)
+paid the full dial timeout before falling back.
+- A profile whose dial fails is now parked for 30 s (`profile parked for 30s`):
+  other flows skip it instead of waiting, and a successful dial clears the park.
+- `all proxies failed ... (skipped N cooling-down)` makes the skip visible in the log.
+
 ## [0.7.8] — 2026-12-11
 
 ### Added — dark mode

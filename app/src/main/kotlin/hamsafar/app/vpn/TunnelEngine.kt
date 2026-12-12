@@ -69,6 +69,8 @@ class TunnelEngine(
          *  as a hang on dead sinkhole IPs; 7 s fails fast, still enough on 2G. */
         private const val DIAL_TIMEOUT_MS = 7_000
         private const val STATS_MS = 30_000L
+        /** How long a profile whose dial failed is skipped for every flow. */
+        private const val PROFILE_COOLDOWN_MS = 30_000L
         private fun isTlsPort(port: Int) = port == 443 || port == 8443
     }
 
@@ -91,6 +93,9 @@ class TunnelEngine(
     private var v6DropCount = 0
     private val writeQueue = LinkedBlockingQueue<ByteArray>(WRITE_QUEUE)
     private val lastWriteDropLogMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** profileId -> epoch ms until which the profile is skipped (shared by all flows). */
+    private val profileCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val tcpFlows = ConcurrentHashMap<FlowKey, TcpFlow>()
     private val udpFlows = ConcurrentHashMap<FlowKey, UdpFlow>()
     // Dialing blocks on DNS resolution and the proxy handshake, so the pool
@@ -560,10 +565,21 @@ class TunnelEngine(
         /** Tries [chain] in order; the fallback proxy covers a dead primary. */
         private fun dialProxy(chain: List<ProxyProfile>, flow: FlowInfo, target: String = hostFor(key)) {
             var last: Exception? = null
+            var skipped = 0
             for ((index, profile) in chain.withIndex()) {
+                // A profile whose endpoint just refused/timed out is dead for
+                // everyone: retrying it per flow only burns DIAL_TIMEOUT_MS×N.
+                val coolingUntil = profileCooldownUntil[profile.id] ?: 0L
+                val now = System.currentTimeMillis()
+                if (coolingUntil > now) {
+                    skipped++
+                    last = last ?: ProxyDialException("${profile.name} cooling down")
+                    continue
+                }
                 var s: Socket? = null
                 try {
                     s = openViaProxy(profile, target, key.dstPort)
+                    profileCooldownUntil.remove(profile.id)
                     attachSocket(s, "proxy ${profile.name} target=$target dst=${flow.dstIp}:${flow.dstPort}")
                     if (index > 0) {
                         log("fallback proxy ${profile.name} connected ${flow.dstIp}:${flow.dstPort}")
@@ -572,10 +588,17 @@ class TunnelEngine(
                 } catch (e: Exception) {
                     closeQuietly(s)
                     last = e
-                    log("proxy dial failed (${profile.name}) ${flow.dstIp}:${flow.dstPort}: ${e.message}")
+                    profileCooldownUntil[profile.id] = System.currentTimeMillis() + PROFILE_COOLDOWN_MS
+                    log(
+                        "proxy dial failed (${profile.name}) ${flow.dstIp}:${flow.dstPort}: ${e.message}" +
+                            " — profile parked for ${PROFILE_COOLDOWN_MS / 1000}s"
+                    )
                 }
             }
-            log("all proxies failed ${flow.dstIp}:${flow.dstPort}: ${last?.message}")
+            log(
+                "all proxies failed ${flow.dstIp}:${flow.dstPort}: ${last?.message}" +
+                    if (skipped > 0) " (skipped $skipped cooling-down)" else ""
+            )
             if (snapshot.settings.killSwitch) {
                 sendRstToClient()
                 finishQuietly()
