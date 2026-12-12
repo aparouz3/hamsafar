@@ -3,6 +3,18 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.10] — 2026-12-12
+
+### Fixed — a route with dead proxies degraded to direct instead of a working proxy
+When every proxy of the matched route failed (a local SOCKS client that is not
+running, wrong port), the engine fell back to a direct connection. Blocked sites
+then just failed, and every site on that route looked "broken" no matter how
+many domains were added to one route.
+- On chain exhaustion the engine now tries any other enabled profile that is not
+  cooling down (`route proxies down — trying healthy proxy ...`) before going direct.
+- One recursion guard: the healthy-profile retry does not chain further, so a
+  fully dead setup still ends in direct/kill switch as before.
+
 ## [0.7.9] — 2026-12-12
 
 ### Fixed — a dead proxy profile stalled every new flow for 7 s

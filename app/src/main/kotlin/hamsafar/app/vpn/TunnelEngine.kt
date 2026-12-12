@@ -563,7 +563,12 @@ class TunnelEngine(
         }
 
         /** Tries [chain] in order; the fallback proxy covers a dead primary. */
-        private fun dialProxy(chain: List<ProxyProfile>, flow: FlowInfo, target: String = hostFor(key)) {
+        private fun dialProxy(
+            chain: List<ProxyProfile>,
+            flow: FlowInfo,
+            target: String = hostFor(key),
+            allowHealthyFallback: Boolean = true,
+        ) {
             var last: Exception? = null
             var skipped = 0
             for ((index, profile) in chain.withIndex()) {
@@ -603,6 +608,23 @@ class TunnelEngine(
                 sendRstToClient()
                 finishQuietly()
             } else {
+                // A route whose own proxies are all down (e.g. a local SOCKS app
+                // that is not running) must not silently degrade to a blocked
+                // direct connection: try any other enabled profile first.
+                val triedIds = chain.map { it.id }.toSet()
+                val now2 = System.currentTimeMillis()
+                val healthy = if (allowHealthyFallback) {
+                    snapshot.availableProxies().firstOrNull {
+                        it.enabled && it.id !in triedIds && (profileCooldownUntil[it.id] ?: 0L) <= now2
+                    }
+                } else {
+                    null
+                }
+                if (healthy != null) {
+                    log("route proxies down — trying healthy proxy ${healthy.name} for ${flow.dstIp}:${flow.dstPort}")
+                    dialProxy(listOf(healthy), flow, target, allowHealthyFallback = false)
+                    return
+                }
                 log("falling back to direct ${flow.dstIp}:${flow.dstPort}")
                 dialDirect(flow)
             }

@@ -57,6 +57,9 @@ class RoutingSnapshot(
      */
     fun firstEnabledProxy(): ProxyProfile? = proxies.values.firstOrNull { it.enabled }
 
+    /** Every enabled profile; used when a route's own proxies are all dead. */
+    fun availableProxies(): List<ProxyProfile> = proxies.values.filter { it.enabled }
+
     fun proxy(id: String): ProxyProfile? = proxies[id]?.takeIf { it.enabled }
 
     /** Routes one flow. [domain] is the fake-DNS name when dst is in the pool. */
