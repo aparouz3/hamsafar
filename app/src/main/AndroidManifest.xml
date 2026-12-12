@@ -17,7 +17,7 @@
 
     <application
         android:name=".HamsafarApp"
-        android:label="Hamsafar"
+        android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.Hamsafar"

@@ -143,7 +143,7 @@ class TunnelEngine(
      * Throws [ProxyDialException] when the route blocks the flow or no
      * upstream can be reached.
      */
-    fun openUpstream(host: String, port: Int): Socket {
+    fun openUpstream(host: String, port: Int, packageName: String? = null): Socket {
         require(port in 1..65535) { "port out of range: $port" }
         val literal = HostResolver.isIpLiteral(host)
         val flow = FlowInfo(
@@ -153,11 +153,14 @@ class TunnelEngine(
             srcPort = 0,
             dstPort = port,
             uid = -1,
-            packageName = null,
+            packageName = packageName,
             domain = if (literal) null else host.lowercase()
         )
         val snap = snapshot
         val decision = snap.route(flow)
+        if (packageName != null) {
+            log("decide lan=$packageName target=$host:$port route=${decisionLabel(decision)}")
+        }
         try {
             when (decision) {
                 RouteDecision.Block -> throw ProxyDialException("blocked by route")
@@ -169,7 +172,7 @@ class TunnelEngine(
                     var last: Exception? = null
                     for (profile in chain) {
                         try {
-                            return openViaProxy(profile, host, port)
+                            return openViaProxy(profile, host, port, uidLabel = packageName ?: "-")
                         } catch (e: Exception) {
                             last = e
                         }
@@ -265,6 +268,13 @@ class TunnelEngine(
             )
             throw e
         }
+    }
+
+    /** Route decision as a single log token (`direct`, `proxy:<id>`, `block`). */
+    private fun decisionLabel(decision: RouteDecision): String = when (decision) {
+        RouteDecision.Block -> "block"
+        RouteDecision.Direct -> "direct"
+        is RouteDecision.Proxy -> "proxy:${decision.profileId}"
     }
 
     /** SOCKS reply as 0xNN, HTTP status as the number, "-" when unseen. */

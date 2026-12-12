@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Hamsafar</string>
+    <string name="app_name">Shahrah</string>
 
     <!-- VPN -->
     <string name="vpn_connect">Connect</string>
@@ -10,7 +10,7 @@
     <string name="vpn_state_running">Connected</string>
     <string name="vpn_state_stopping">Disconnecting…</string>
     <string name="vpn_state_error">Error: %1$s</string>
-    <string name="vpn_permission_denied">VPN permission denied. Enable "VPN connections" for Hamsafar in system Settings.</string>
+    <string name="vpn_permission_denied">VPN permission denied. Enable "VPN connections" for Shahrah in system Settings.</string>
     <string name="vpn_active_flows">Active flows: %1$d</string>
 
     <!-- navigation -->
@@ -116,7 +116,7 @@
     <string name="settings_local_proxy_hint">Apps can use 127.0.0.1:%1$d with this route table. Changing the port restarts the tunnel.</string>
     <string name="settings_local_proxy_invalid">Port must be between 1024 and 65535</string>
     <string name="settings_tools">Tools</string>
-    <string name="settings_about">Hamsafar sends each connection through a proxy, direct, or blocked — based on the routes above. DNS queries to port 53 follow the same routes as other traffic.</string>
+    <string name="settings_about">Shahrah sends each connection through a proxy, direct, or blocked — based on the routes above. DNS queries to port 53 follow the same routes as other traffic.</string>
     <string name="route_include">Include</string>
     <string name="route_exclude">Exclude</string>
     <string name="route_add_include">Add include</string>
@@ -168,6 +168,23 @@
     <string name="global_lan_locked">Built-in bypass range</string>
     <string name="global_help">Matching traffic goes DIRECT and never reaches a proxy.</string>
     <string name="settings_lan_bypass">Bypass LAN / private ranges</string>
+    <string name="settings_lan_share">LAN proxy sharing</string>
+    <string name="settings_lan_share_hint">Phones and laptops on your Wi-Fi or hotspot can use this device as a SOCKS5/HTTP proxy. Their traffic follows the same routes.</string>
+    <string name="settings_lan_share_enable">Share this device on the local network</string>
+    <string name="settings_lan_auth">Require username and password</string>
+    <string name="settings_lan_username">Username</string>
+    <string name="settings_lan_password">Password</string>
+    <string name="settings_lan_generate">Generate</string>
+    <string name="settings_lan_allow_private">Accept only private/LAN source addresses</string>
+    <string name="settings_lan_extra_cidrs">Extra allowed CIDRs</string>
+    <string name="settings_backup">Backup and restore</string>
+    <string name="settings_backup_hint">Write everything — proxies, routes, exclusions and settings — to one file, or restore from one.</string>
+    <string name="settings_backup_export">Export backup</string>
+    <string name="settings_backup_import">Import backup</string>
+    <string name="settings_backup_include_secrets">Include passwords in the file</string>
+    <string name="settings_backup_passphrase">Passphrase (optional)</string>
+    <string name="settings_backup_passphrase_hint">Leave empty for plain JSON. A passphrase encrypts the file with AES-256-GCM.</string>
+    <string name="settings_backup_encrypted">This backup is encrypted. Enter its passphrase.</string>
     <string name="settings_auto_isolate">Auto-isolate routes (no app or address in two routes)</string>
     <string name="reconnect_title">Reconnect needed</string>
     <string name="reconnect_text">App exclusions are applied when the tunnel starts. Reconnect now to apply them.</string>
@@ -183,7 +200,7 @@
     <string name="selftest_button">Test sites</string>
     <string name="proxy_provider_app">Provider app (optional)</string>
     <string name="proxy_provider_app_clear">Clear provider app</string>
-    <string name="proxy_provider_app_loop_hint">This proxy is on 127.0.0.1 but no provider app is set. The app that runs it may loop its own traffic back into Hamsafar.</string>
+    <string name="proxy_provider_app_loop_hint">This proxy is on 127.0.0.1 but no provider app is set. The app that runs it may loop its own traffic back into Shahrah.</string>
     <string name="settings_legacy_sni_wait">Legacy SNI-wait mode (debug)</string>
     <string name="settings_test_urls">Test-site URLs (one per line)</string>
     <string name="ping_all">Ping all</string>

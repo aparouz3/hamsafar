@@ -13,7 +13,11 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import hamsafar.app.MainActivity
+import hamsafar.domain.AppSettings
 import hamsafar.domain.FlowInfo
+import hamsafar.domain.localsocks.LanAllowList
+import hamsafar.domain.localsocks.LanClientsApp
+import hamsafar.domain.localsocks.LanProxyServer
 import hamsafar.domain.localsocks.Socks5Server
 import hamsafar.domain.net.HostResolver
 import java.io.FileInputStream
@@ -92,6 +96,12 @@ class HamsafarVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var socksServer: Socks5Server? = null
 
+    /** LAN-sharing listener (v0.7.16); null while the feature is off. */
+    private var lanServer: LanProxyServer? = null
+    private var lanConfigKey: String? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private lateinit var cm: ConnectivityManager
+
     /** Real-DNS resolver used by everything the app dials itself. */
     @Volatile
     var resolver: HostResolver? = null
@@ -159,7 +169,7 @@ class HamsafarVpnService : VpnService() {
         }.getOrDefault(emptySet())
 
         val builder = Builder()
-            .setSession("Hamsafar")
+            .setSession("Shahrah")
             .setMtu(TunnelEngine.MTU)
             .addAddress(TUN_ADDRESS, 24)
             .addRoute("0.0.0.0", 0)
@@ -189,6 +199,7 @@ class HamsafarVpnService : VpnService() {
             source.observe().collect { snap ->
                 currentSnapshot = snap
                 engine?.updateSnapshot(snap)
+                runCatching { reconcileLan(snap.settings) }
                 val prev = previous
                 previous = snap
                 // The v0.7.4 log could not tell which DNS mode was live:
@@ -210,6 +221,7 @@ class HamsafarVpnService : VpnService() {
         }
 
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        this.cm = cm
         val uidLookup: (FlowInfo.Protocol, String, Int, String, Int) -> Int = { proto, srcIp, srcPort, dstIp, dstPort ->
             lookupUid(cm, proto, srcIp, srcPort, dstIp, dstPort)
         }
@@ -270,6 +282,98 @@ class HamsafarVpnService : VpnService() {
             log = { msg -> tunnelLog(msg) }
         )
         if (runCatching { socks.start() }.isSuccess) socksServer = socks
+
+        registerNetworkCallback()
+    }
+
+    // ------------------------------------------------------------ LAN sharing
+
+    /**
+     * Starts, stops or restarts the LAN listener to match [settings].
+     * Runs on every settings emission, so toggling "Share over LAN",
+     * changing the port or rotating the password applies without a VPN
+     * restart. The config key keeps a no-op emission from rebuilding.
+     */
+    private fun reconcileLan(settings: AppSettings) {
+        val eng = engine ?: return
+        if (!settings.lanShare) {
+            if (lanServer != null) {
+                lanServer?.stop()
+                lanServer = null
+                lanConfigKey = null
+                LanShare.detach()
+                tunnelLog("lan-down reason=disabled")
+            }
+            return
+        }
+        val key = listOf(
+            settings.effectiveLanPort(), settings.lanAuthActive(), settings.lanUsername,
+            settings.lanPassword, settings.lanAllowPrivate, settings.lanExtraCidrs,
+            settings.effectiveLanMaxConnections(), settings.lanIdleTimeoutSec
+        ).joinToString("|")
+        if (key == lanConfigKey && lanServer?.isRunning() == true) return
+
+        lanServer?.stop()
+        LanShare.detach()
+        val idleSec = settings.lanIdleTimeoutSec.coerceIn(30, 7200)
+        val srv = LanProxyServer(
+            port = settings.effectiveLanPort(),
+            bindAddresses = LanShare.bindableAddresses(),
+            ownAddresses = { LanShare.ownAddresses() },
+            allowList = LanAllowList(settings.lanAllowPrivate, settings.lanExtraCidrList()),
+            authUser = if (settings.lanAuthActive()) settings.lanUsername else null,
+            authPassword = if (settings.lanAuthActive()) settings.lanPassword else null,
+            maxConnections = settings.effectiveLanMaxConnections(),
+            idleTimeoutMs = idleSec * 1000,
+            dial = { host, port, clientIp ->
+                eng.openUpstream(host, port, packageName = LanClientsApp.PACKAGE)
+            },
+            log = { msg -> tunnelLog(msg) }
+        )
+        try {
+            srv.start()
+            if (!srv.isRunning()) {
+                LanShare.noteError(IllegalStateException("no bindable interface"))
+                tunnelLog("lan-down reason=no-interface")
+                return
+            }
+            lanServer = srv
+            lanConfigKey = key
+            LanShare.attach(srv)
+            tunnelLog(
+                "lan-up port=${srv.boundPort} addrs=${LanShare.addressLabels().joinToString(",")}" +
+                    " auth=${settings.lanAuthActive()} allowPrivate=${settings.lanAllowPrivate}"
+            )
+        } catch (e: Exception) {
+            LanShare.noteError(e)
+            tunnelLog("lan-down reason=${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    /**
+     * Wi-Fi↔hotspot switches change the bindable addresses (and port
+     * availability). Rebinding on the default-network callback keeps the
+     * listener reachable without a VPN restart.
+     */
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                val srv = lanServer ?: return
+                runCatching {
+                    srv.rebind(LanShare.bindableAddresses())
+                    tunnelLog("lan-rebind addrs=${LanShare.addressLabels().joinToString(",")}")
+                }.onFailure { tunnelLog("lan-rebind-fail ${it.message}") }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
+            .onSuccess { networkCallback = cb }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
     /** Logcat for debugging now, ring buffer for the Settings screen later. */
@@ -313,7 +417,7 @@ class HamsafarVpnService : VpnService() {
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("Hamsafar is connected")
+            .setContentTitle(getString(hamsafar.app.R.string.app_name) + " is connected")
             .setContentText("Routing traffic through your proxies")
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -327,6 +431,11 @@ class HamsafarVpnService : VpnService() {
 
     private fun shutdown() {
         VpnStatus.set(VpnStatus.State.STOPPING)
+        unregisterNetworkCallback()
+        runCatching { lanServer?.stop() }
+        lanServer = null
+        lanConfigKey = null
+        LanShare.detach()
         runCatching { socksServer?.stop() }
         socksServer = null
         try {

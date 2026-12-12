@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import hamsafar.domain.AppSettings
+import hamsafar.domain.Appearance
 import hamsafar.domain.DefaultRoute
 import hamsafar.domain.DnsMode
 import java.io.IOException
@@ -46,6 +47,16 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LEGACY_SNI_WAIT] = next.legacySniWait
             prefs[Keys.AUTO_ISOLATE] = next.autoIsolate
             prefs[Keys.TEST_URLS] = next.testUrls
+            prefs[Keys.LAN_SHARE] = next.lanShare
+            prefs[Keys.LAN_PORT] = next.effectiveLanPort()
+            prefs[Keys.LAN_AUTH] = next.lanAuth
+            prefs[Keys.LAN_USERNAME] = next.lanUsername
+            prefs[Keys.LAN_PASSWORD] = next.lanPassword
+            prefs[Keys.LAN_ALLOW_PRIVATE] = next.lanAllowPrivate
+            prefs[Keys.LAN_EXTRA_CIDRS] = next.lanExtraCidrs
+            prefs[Keys.LAN_MAX_CONNECTIONS] = next.lanMaxConnections
+            prefs[Keys.LAN_IDLE_TIMEOUT_SEC] = next.lanIdleTimeoutSec
+            prefs[Keys.APPEARANCE] = next.appearance.name
         }
     }
 
@@ -67,7 +78,19 @@ class SettingsRepository(private val context: Context) {
         poisonedDnsFallback = get(Keys.POISONED_FALLBACK) ?: true,
         legacySniWait = get(Keys.LEGACY_SNI_WAIT) ?: false,
         autoIsolate = get(Keys.AUTO_ISOLATE) ?: false,
-        testUrls = get(Keys.TEST_URLS) ?: AppSettings.DEFAULT_TEST_URLS
+        testUrls = get(Keys.TEST_URLS) ?: AppSettings.DEFAULT_TEST_URLS,
+        lanShare = get(Keys.LAN_SHARE) ?: false,
+        lanPort = get(Keys.LAN_PORT) ?: AppSettings.DEFAULT_LAN_PORT,
+        lanAuth = get(Keys.LAN_AUTH) ?: true,
+        lanUsername = get(Keys.LAN_USERNAME) ?: AppSettings.DEFAULT_LAN_USERNAME,
+        lanPassword = get(Keys.LAN_PASSWORD) ?: "",
+        lanAllowPrivate = get(Keys.LAN_ALLOW_PRIVATE) ?: true,
+        lanExtraCidrs = get(Keys.LAN_EXTRA_CIDRS) ?: "",
+        lanMaxConnections = get(Keys.LAN_MAX_CONNECTIONS) ?: 256,
+        lanIdleTimeoutSec = get(Keys.LAN_IDLE_TIMEOUT_SEC) ?: 300,
+        appearance = get(Keys.APPEARANCE)
+            ?.let { runCatching { Appearance.valueOf(it) }.getOrNull() }
+            ?: Appearance.SYSTEM
     )
 
     private object Keys {
@@ -85,5 +108,15 @@ class SettingsRepository(private val context: Context) {
         val LEGACY_SNI_WAIT = booleanPreferencesKey("legacy_sni_wait")
         val AUTO_ISOLATE = booleanPreferencesKey("auto_isolate")
         val TEST_URLS = stringPreferencesKey("test_urls")
+        val LAN_SHARE = booleanPreferencesKey("lan_share")
+        val LAN_PORT = intPreferencesKey("lan_port")
+        val LAN_AUTH = booleanPreferencesKey("lan_auth")
+        val LAN_USERNAME = stringPreferencesKey("lan_username")
+        val LAN_PASSWORD = stringPreferencesKey("lan_password")
+        val LAN_ALLOW_PRIVATE = booleanPreferencesKey("lan_allow_private")
+        val LAN_EXTRA_CIDRS = stringPreferencesKey("lan_extra_cidrs")
+        val LAN_MAX_CONNECTIONS = intPreferencesKey("lan_max_connections")
+        val LAN_IDLE_TIMEOUT_SEC = intPreferencesKey("lan_idle_timeout_sec")
+        val APPEARANCE = stringPreferencesKey("appearance")
     }
 }

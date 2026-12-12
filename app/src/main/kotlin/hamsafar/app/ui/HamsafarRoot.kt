@@ -74,6 +74,7 @@ import hamsafar.domain.DefaultRoute
 import hamsafar.domain.DnsMode
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
+import hamsafar.domain.localsocks.LanAllowList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -529,6 +530,176 @@ private fun SettingsScreen(
     val portError = stringResource(R.string.settings_local_proxy_invalid)
     val portInvalid = portText.toIntOrNull()?.let { it !in 1024..65535 } ?: true
 
+    var lanPortText by remember(settings.lanPort) { mutableStateOf(settings.lanPort.toString()) }
+    var lanUserText by remember(settings.lanUsername) { mutableStateOf(settings.lanUsername) }
+    var lanPassText by remember(settings.lanPassword) { mutableStateOf(settings.lanPassword) }
+    var lanCidrsText by remember(settings.lanExtraCidrs) { mutableStateOf(settings.lanExtraCidrs) }
+
+    // ---- backup (v3): SAF write/read + passphrase + preview confirmation
+    var exportDialog by remember { mutableStateOf(false) }
+    var exportIncludeSecrets by remember { mutableStateOf(false) }
+    var exportPassphrase by remember { mutableStateOf("") }
+    var importContents by remember { mutableStateOf<hamsafar.domain.BackupContents?>(null) }
+    var importPreviewText by remember { mutableStateOf<String?>(null) }
+    var importPassphrase by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var pendingImportText by remember { mutableStateOf<String?>(null) }
+    val appVersionName = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "?"
+    }
+
+    fun buildExportText(passphrase: String?, includeSecrets: Boolean): String {
+        val proxies = kotlinx.coroutines.runBlocking { container.proxies.current() }
+        val routes = kotlinx.coroutines.runBlocking { container.routes.current() }
+        val globals = kotlinx.coroutines.runBlocking { container.globalExclusions.current() }
+        return hamsafar.domain.BackupCodec.exportV3(
+            settings = settings,
+            proxies = proxies,
+            routes = routes,
+            globalExclusions = globals,
+            appVersion = appVersionName,
+            includeSecrets = includeSecrets,
+            encryptedPassphrase = passphrase
+        )
+    }
+
+    fun readBackupText(text: String, passphrase: String?): hamsafar.domain.BackupContents {
+        try {
+            return hamsafar.domain.BackupCodec.read(text, passphrase)
+        } catch (e: hamsafar.domain.ExportException) {
+            if (!hamsafar.domain.BackupCodec.isEncrypted(text)) throw e
+            // Encrypted with a passphrase we do not have (or a wrong one).
+            throw hamsafar.domain.ExportException("passphrase-required", e)
+        }
+    }
+
+    /** Parses in the background and prints the counts the confirm dialog shows. */
+    suspend fun loadForPreview(
+        text: String,
+        passphrase: String?
+    ): Pair<hamsafar.domain.BackupContents, hamsafar.domain.ImportPreview> {
+        val contents = readBackupText(text, passphrase)
+        val existing = hamsafar.domain.BackupCodec.ExistingData(
+            proxyIds = withContext(Dispatchers.IO) { container.proxies.current().map { it.id }.toSet() },
+            routeIds = withContext(Dispatchers.IO) { container.routes.current().map { it.id }.toSet() }
+        )
+        val preview = hamsafar.domain.BackupCodec.preview(contents, existing)
+        return contents to preview
+    }
+
+    fun formatPreview(p: hamsafar.domain.ImportPreview): String = buildString {
+        append("Backup v${p.fromVersion}")
+        p.appVersion?.let { append(" from v$it") }
+        append("\n\n")
+        append("• ${p.proxies} proxies, ${p.routes} routes, ${p.globalExclusions} exclusions\n")
+        append(if (p.hasSettings) "• includes settings\n" else "• no settings in this backup\n")
+        if (p.proxyIdCollisions.isNotEmpty() || p.routeIdCollisions.isNotEmpty()) {
+            append("• ${p.proxyIdCollisions.size + p.routeIdCollisions.size} id collisions (merge renames them)\n")
+        }
+        p.warnings.forEach { append("⚠ $it\n") }
+        append("\nMerge appends without touching what you have; Replace wipes proxies/routes/settings first.")
+    }
+
+    fun applyImport(contents: hamsafar.domain.BackupContents, mode: hamsafar.domain.ImportMode) {
+        scope.launch(Dispatchers.IO) {
+            val existing = hamsafar.domain.BackupCodec.ExistingData(
+                proxyIds = container.proxies.current().map { it.id }.toSet(),
+                routeIds = container.routes.current().map { it.id }.toSet()
+            )
+            val plan = hamsafar.domain.BackupCodec.plan(contents, existing, mode)
+            if (mode == hamsafar.domain.ImportMode.REPLACE) {
+                container.proxies.current().forEach { container.proxies.delete(it.id) }
+                plan.proxies.forEach { container.proxies.upsert(it) }
+                container.routes.replaceAll(plan.routes)
+                container.globalExclusions.replaceAll(plan.globalExclusions)
+            } else {
+                // MERGE: plan rows carry collision-free ids; append them.
+                plan.proxies.forEach { container.proxies.upsert(it) }
+                plan.routes.forEach { container.routes.upsert(it) }
+                val mergedGlobals = (container.globalExclusions.current() + plan.globalExclusions)
+                container.globalExclusions.replaceAll(mergedGlobals)
+            }
+            // Settings replace only on REPLACE; a merge must not silently
+            // rewrite the user's current switches.
+            if (mode == hamsafar.domain.ImportMode.REPLACE) {
+                plan.settings?.let { s ->
+                    container.settings.update { cur ->
+                        s.copy(killSwitch = cur.killSwitch && s.killSwitch)
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "Imported (${plan.progressNote})", Toast.LENGTH_SHORT).show()
+                importContents = null
+                importPreviewText = null
+                if (mode == hamsafar.domain.ImportMode.REPLACE) restartTunnelIfRunning(context)
+            }
+        }
+    }
+
+    val exportWriter = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val pass = exportPassphrase.trim().ifEmpty { null }
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                val text = buildExportText(pass, exportIncludeSecrets)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                } ?: error("cannot open the chosen file")
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    if (ok.isSuccess) {
+                        if (pass != null) "Backup written (encrypted)" else "Backup written"
+                    } else "Export failed: ${ok.exceptionOrNull()?.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+                if (ok.isSuccess) exportDialog = false
+            }
+        }
+    }
+
+    val importPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            }.getOrNull()
+            if (text == null) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Cannot read that file", Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            }
+            val needsPass = hamsafar.domain.BackupCodec.isEncrypted(text)
+            if (needsPass) {
+                withContext(Dispatchers.Main) {
+                    pendingImportText = text
+                    importPassphrase = ""
+                    importError = null
+                }
+                return@launch
+            }
+            val loaded = runCatching { loadForPreview(text, null) }
+            withContext(Dispatchers.Main) {
+                loaded.onSuccess { (contents, preview) ->
+                    importContents = contents
+                    importPreviewText = formatPreview(preview)
+                    importError = null
+                }.onFailure {
+                    importError = it.message
+                }
+            }
+        }
+    }
+
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.nav_settings), onBack) }) { padding ->
         Column(
             modifier = Modifier
@@ -713,6 +884,148 @@ private fun SettingsScreen(
             }
 
             Spacer(Modifier.height(20.dp))
+            Text(stringResource(R.string.settings_lan_share), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.settings_lan_share_hint),
+                style = MaterialTheme.typography.bodySmall
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_lan_share_enable),
+                checked = settings.lanShare,
+                onChange = { v ->
+                    scope.launch {
+                        val password = if (v && settings.lanPassword.isEmpty()) {
+                            LanAllowList.generatePassword()
+                        } else settings.lanPassword
+                        container.settings.update { it.copy(lanShare = v, lanPassword = password) }
+                    }
+                }
+            )
+            if (settings.lanShare) {
+                val lanPortInvalid = lanPortText.toIntOrNull()?.let { it !in 1024..65535 } ?: true
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = lanPortText,
+                        onValueChange = { lanPortText = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text(stringResource(R.string.proxy_port)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = lanPortInvalid,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            val port = lanPortText.toIntOrNull() ?: return@Button
+                            scope.launch { container.settings.update { it.copy(lanPort = port) } }
+                        },
+                        enabled = !lanPortInvalid && lanPortText.toIntOrNull() != settings.lanPort
+                    ) { Text(stringResource(R.string.action_save)) }
+                }
+                if (lanPortInvalid) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        portError,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                SwitchRow(
+                    label = stringResource(R.string.settings_lan_auth),
+                    checked = settings.lanAuth,
+                    onChange = { v ->
+                        scope.launch { container.settings.update { it.copy(lanAuth = v) } }
+                    }
+                )
+                if (settings.lanAuth) {
+                    OutlinedTextField(
+                        value = lanUserText,
+                        onValueChange = { lanUserText = it },
+                        label = { Text(stringResource(R.string.settings_lan_username)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = lanPassText,
+                            onValueChange = { lanPassText = it },
+                            label = { Text(stringResource(R.string.settings_lan_password)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        OutlinedButton(
+                            onClick = { lanPassText = LanAllowList.generatePassword() }
+                        ) { Text(stringResource(R.string.settings_lan_generate)) }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                container.settings.update {
+                                    it.copy(
+                                        lanUsername = lanUserText.trim().ifEmpty { AppSettings.DEFAULT_LAN_USERNAME },
+                                        lanPassword = lanPassText
+                                    )
+                                }
+                            }
+                        },
+                        enabled = lanUserText != settings.lanUsername || lanPassText != settings.lanPassword
+                    ) { Text(stringResource(R.string.action_save)) }
+                }
+                SwitchRow(
+                    label = stringResource(R.string.settings_lan_allow_private),
+                    checked = settings.lanAllowPrivate,
+                    onChange = { v ->
+                        scope.launch { container.settings.update { it.copy(lanAllowPrivate = v) } }
+                    }
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = lanCidrsText,
+                        onValueChange = { lanCidrsText = it },
+                        label = { Text(stringResource(R.string.settings_lan_extra_cidrs)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            scope.launch { container.settings.update { it.copy(lanExtraCidrs = lanCidrsText.trim()) } }
+                        },
+                        enabled = lanCidrsText.trim() != settings.lanExtraCidrs
+                    ) { Text(stringResource(R.string.action_save)) }
+                }
+                Spacer(Modifier.height(8.dp))
+                val lanStatus = hamsafar.app.vpn.LanShare.statusText()
+                if (lanStatus != null) {
+                    Text(lanStatus, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Text(stringResource(R.string.settings_backup), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.settings_backup_hint),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(8.dp))
+            Row {
+                OutlinedButton(onClick = { exportDialog = true }) {
+                    Text(stringResource(R.string.settings_backup_export))
+                }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                    Text(stringResource(R.string.settings_backup_import))
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
             Text(stringResource(R.string.settings_tools), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onOverview, modifier = Modifier.fillMaxWidth()) {
@@ -820,6 +1133,154 @@ private fun SettingsScreen(
                     TextButton(onClick = { explainText = null }) { Text("Close") }
                 }
             )
+        }
+
+        if (exportDialog) {
+            AlertDialog(
+                onDismissRequest = { exportDialog = false },
+                title = { Text(stringResource(R.string.settings_backup_export)) },
+                text = {
+                    Column {
+                        Text(
+                            stringResource(R.string.settings_backup_hint),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SwitchRow(
+                            label = stringResource(R.string.settings_backup_include_secrets),
+                            checked = exportIncludeSecrets,
+                            onChange = { exportIncludeSecrets = it }
+                        )
+                        OutlinedTextField(
+                            value = exportPassphrase,
+                            onValueChange = { exportPassphrase = it },
+                            label = { Text(stringResource(R.string.settings_backup_passphrase)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            stringResource(R.string.settings_backup_passphrase_hint),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                                .format(java.util.Date())
+                            exportWriter.launch("shahrah-backup-$stamp.json")
+                        }
+                    ) { Text(stringResource(R.string.action_save)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { exportDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+
+        pendingImportText?.let { pending ->
+            AlertDialog(
+                onDismissRequest = {
+                    pendingImportText = null
+                    importError = null
+                },
+                title = { Text(stringResource(R.string.settings_backup_import)) },
+                text = {
+                    Column {
+                        Text(
+                            stringResource(R.string.settings_backup_encrypted),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = importPassphrase,
+                            onValueChange = { importPassphrase = it },
+                            label = { Text(stringResource(R.string.settings_backup_passphrase)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        importError?.let { err ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                val loaded = runCatching { loadForPreview(pending, importPassphrase) }
+                                withContext(Dispatchers.Main) {
+                                    loaded.onSuccess { (contents, preview) ->
+                                        importContents = contents
+                                        importPreviewText = formatPreview(preview)
+                                        pendingImportText = null
+                                        importError = null
+                                    }.onFailure {
+                                        importError = "Wrong passphrase or corrupted backup"
+                                    }
+                                }
+                            }
+                        }
+                    ) { Text("Continue") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingImportText = null; importError = null }) { Text("Cancel") }
+                }
+            )
+        }
+
+        val contentsToImport = importContents
+        val previewBody = importPreviewText
+        if (contentsToImport != null && previewBody != null) {
+            AlertDialog(
+                onDismissRequest = {
+                    importContents = null
+                    importPreviewText = null
+                },
+                title = { Text(stringResource(R.string.settings_backup_import)) },
+                text = {
+                    Text(
+                        previewBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { applyImport(contentsToImport, hamsafar.domain.ImportMode.MERGE) }
+                    ) { Text("Merge") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { applyImport(contentsToImport, hamsafar.domain.ImportMode.REPLACE) }) {
+                            Text("Replace", color = MaterialTheme.colorScheme.error)
+                        }
+                        TextButton(
+                            onClick = {
+                                importContents = null
+                                importPreviewText = null
+                            }
+                        ) { Text("Cancel") }
+                    }
+                }
+            )
+        }
+        importError?.let { err ->
+            if (pendingImportText == null && importContents == null) {
+                AlertDialog(
+                    onDismissRequest = { importError = null },
+                    title = { Text(stringResource(R.string.settings_backup_import)) },
+                    text = { Text(err) },
+                    confirmButton = {
+                        TextButton(onClick = { importError = null }) { Text("Close") }
+                    }
+                )
+            }
         }
     }
 }
