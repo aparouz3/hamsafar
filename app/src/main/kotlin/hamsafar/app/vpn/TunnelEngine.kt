@@ -413,7 +413,7 @@ class TunnelEngine(
             if (stats.quicBlocks <= 5 || stats.quicBlocks % 100 == 0L) {
                 val key = FlowKey(p.srcIp, dg.srcPort, p.dstIp, dg.dstPort, IpPacket.PROTO_UDP)
                 val uid = quicUidCache.getOrPut(key) {
-                    val u = uidLookup(IpPacket.PROTO_UDP, p.srcIp, dg.srcPort, p.dstIp, dg.dstPort)
+                    val u = uidLookup(FlowInfo.Protocol.UDP, p.srcIp, dg.srcPort, p.dstIp, dg.dstPort)
                     if (u >= 0) "uid=$u (${packageLookup(u) ?: "-"})" else "uid=unknown"
                 }
                 log("quic block ${p.dstIp}:443 $uid (total=${stats.quicBlocks})")
