@@ -108,4 +108,24 @@ class TcpRelayTest {
         assertTrue(t.fin)
         assertEquals(501, t.seq) // after SYN
     }
+
+    @Test
+    fun dataBeforeClientAckReachesSink() {
+        // v0.7.13 relay-before-connect: SYN-ACK goes out at construction, so
+        // an eager client may send payload without ACKing first. The relay
+        // must buffer/forward it, not drop it for missing ACK state.
+        val emitted = ArrayList<ByteArray>()
+        val sink = Collector()
+        val relay = TcpRelay(flow, clientIsn = 7000, initialSeq = 30000, sink = sink) { emitted.add(it) }
+        val payload = byteArrayOf(0x16, 0x03, 0x01, 0x01)
+        // PSH+ACK with ackNum still expecting SYN-ACK+1 = 30001, no prior ACK packet.
+        val pkt = clientPacket(7001, 30001, IpPacket.FLAG_PSH or IpPacket.FLAG_ACK, payload)
+        relay.onSegment(pkt, IpPacket.tcp(IpPacket.parse(pkt, pkt.size)!!)!!, 30000)
+        assertArrayEquals(payload, sink.bytes())
+
+        // Upstream data arriving before any client ACK is still delivered.
+        val before = emitted.size
+        relay.onUpstreamData(byteArrayOf(0x16, 0x03, 0x03), 0, 3, 30001)
+        assertEquals(before + 1, emitted.size)
+    }
 }

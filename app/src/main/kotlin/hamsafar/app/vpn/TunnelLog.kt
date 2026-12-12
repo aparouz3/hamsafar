@@ -12,7 +12,8 @@ import java.util.Locale
  */
 object TunnelLog {
 
-    private const val CAPACITY = 800
+    /** Ring size: per-flow lines for failures need room (20k ≈ 3 MB). */
+    private const val CAPACITY = 20_000
 
     private val lines = ArrayDeque<String>()
     private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)

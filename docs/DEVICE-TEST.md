@@ -157,3 +157,36 @@ connected, Settings → Diagnostics → DNS self-test available.
 - [ ] A LAN device (router admin page, NAS) is still reachable **outside** the tunnel
       (LAN bypass works for real 10.x/192.168.x addresses).
 - [ ] After ~5 minutes, `stats ...` lines appear every 30 s with plausible counters.
+
+## 12. v0.7.13 — routing mechanism, proxy self-test, loop check
+
+Preconditions: tunnel up, **Legacy SNI-wait mode = OFF** (Settings). Copy the tunnel log
+before and after each site; the new lines are what matter.
+
+- [ ] **AAAA behaviour:** log shows `dns-ans <name> t=28 -> - [aaaa->empty]` for AAAA
+      queries and **no** `-> 2600:... [real]` lines. Browser loads without IPv6 stall.
+- [ ] **google.com / pornhub.com** (Route 1, MahsaNG): log shows `decide ... domain=... src=fake-map`
+      → `up-connect flow=<id> ... stage=ok`, then traffic; `flow-close ... up>0 down>0`.
+      If `up>0 down=0 firstByteMs=-` recurs, capture the `head=` bytes.
+- [ ] **claude.ai / chatgpt.com** (Route 2, V2rayNG): `decide host claude.ai ... -> Proxy(V2rayNG)
+      matched=route:Route2:entry:<id>` followed by `up-connect ... stage=ok` for that flow id.
+- [ ] **x.com, YouTube, Instagram, Telegram:** still open (regression); matched labels name
+      the entry, and Direct lines read `matched=default-action` (never `full-include`).
+- [ ] **Test sites per proxy:** Proxies → each proxy → **Test sites**. Record per-site verdict,
+      SOCKS reply code and HTTP status. Pass = TLS handshake + HTTPS request through the proxy
+      with protected sockets (outside the TUN).
+- [ ] **Separating the fault:** if Test sites passes but the TUN traffic above fails, the bug
+      is in Hamsafar's TUN/SNI/relay path — send both outputs. If Test sites fails, the proxy
+      or its config is the cause.
+- [ ] **Loop check:** set the proxy's **Provider app** (v2rayNG + MahsaNG apps) on its profile.
+      The provider app restarts/connects normally; log shows its flows as
+      `app-excluded ... -> direct`, never `loop-suspect`, and no repeated
+      `open TCP proxy <same profile> target=<its own uplink IP>`.
+- [ ] **Explain:** in the log viewer, tap a `decide`/`up-connect` line for
+      `com.openai.chatgpt` → evaluation lists every route entry with its reason and the
+      selected route. If no entry names the app or its domains, ChatGPT correctly goes
+      `default-action` until a rule is added.
+- [ ] **ECH note:** known limitation — with ECH the outer SNI is a public name and routing
+      falls back to fake-map/IP rules; watch for `ech-detected` lines.
+- [ ] Log lines to send back: `up-connect`, `flow-close`, `profile-health`, `ech-detected`,
+      `loop-suspect`, `decide ... matched=...`, and the Test sites report.

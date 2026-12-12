@@ -19,7 +19,7 @@ import hamsafar.domain.TunnelRoute
         RouteEntryEntity::class,
         GlobalExclusionEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class HamsafarDatabase : RoomDatabase() {
@@ -32,8 +32,18 @@ abstract class HamsafarDatabase : RoomDatabase() {
 
         fun build(context: Context): HamsafarDatabase =
             Room.databaseBuilder(context.applicationContext, HamsafarDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
+
+        /**
+         * v7 adds the optional provider app to proxies: the package whose own
+         * upstream traffic must never enter the tunnel.
+         */
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `proxies` ADD COLUMN `providerApp` TEXT")
+            }
+        }
 
         /**
          * v6 adds the per-route fallback target (proxy id or DIRECT/BLOCK,

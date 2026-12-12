@@ -107,4 +107,25 @@ class FakeDnsTest {
         assertEquals("192.168.1.1", FakeDns.longToIpv4(0xC0A80101L))
         assertEquals("198.18.0.0", FakeDns.longToIpv4(FakeDns.ipv4ToLong("198.18.0.0")))
     }
+
+    @Test
+    fun everyDomainGetsFakeIpInV0713Pool() {
+        // v0.7.13 default: not just poisoned names — every routable domain
+        // resolves into 198.18.0.0/15 so routing never depends on SNI.
+        val dns = FakeDns()
+        val names = listOf(
+            "google.com", "www.google.com", "pornhub.com",
+            "claude.ai", "chatgpt.com", "android.chat.openai.com",
+            "youtube.com", "i.ytimg.com", "x.com", "instagram.com", "t.me"
+        )
+        val base = FakeDns.ipv4ToLong("198.18.0.0")
+        val ips = names.map { n ->
+            val ip = dns.resolve(n)!!
+            val v = FakeDns.ipv4ToLong(ip)
+            assertTrue("$n -> $ip outside pool", v >= base && v < base + 2 * 65536)
+            assertEquals(n, dns.reverseLookup(ip))
+            ip
+        }
+        assertEquals(names.size, ips.toSet().size)
+    }
 }

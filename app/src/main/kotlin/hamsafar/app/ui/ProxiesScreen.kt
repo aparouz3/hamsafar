@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import hamsafar.app.HamsafarApp
 import hamsafar.app.R
 import hamsafar.app.net.PingClient
+import hamsafar.app.net.SiteTest
 import hamsafar.domain.AppSettings
 import hamsafar.domain.PingFailure
 import hamsafar.domain.PingResult
@@ -71,7 +72,29 @@ fun ProxiesScreen(
 
     var results by remember { mutableStateOf(mapOf<String, PingResult>()) }
     var pinging by remember { mutableStateOf(setOf<String>()) }
+    var testText by remember { mutableStateOf<String?>(null) }
+    var testProfile by remember { mutableStateOf<ProxyProfile?>(null) }
+    var testing by remember { mutableStateOf(false) }
     val gate = remember { Semaphore(3) }
+
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    fun startSiteTest(profile: ProxyProfile) {
+        if (testing) return
+        testing = true
+        testProfile = profile
+        testText = ""
+        scope.launch {
+            val report = try {
+                SiteTest.run(profile, settings) { progress ->
+                    testText = "Testing $progress…"
+                }
+            } catch (e: Exception) {
+                "selftest crashed: ${e.javaClass.simpleName}: ${e.message}"
+            }
+            testText = report
+            testing = false
+        }
+    }
 
     fun pingProfiles(list: List<ProxyProfile>) {
         list.forEach { profile ->
@@ -143,6 +166,10 @@ fun ProxiesScreen(
                             TextButton(onClick = { pingProfiles(listOf(profile)) }) {
                                 Text(stringResource(R.string.ping_now))
                             }
+                            TextButton(
+                                onClick = { startSiteTest(profile) },
+                                enabled = !testing
+                            ) { Text(stringResource(R.string.selftest_button)) }
                             Switch(
                                 checked = profile.enabled,
                                 onCheckedChange = { enabled ->
@@ -157,6 +184,22 @@ fun ProxiesScreen(
                 }
             }
         }
+    }
+    testProfile?.let { profile ->
+        SiteTestDialog(
+            title = "Test sites: ${profile.name}",
+            text = testText.orEmpty(),
+            running = testing,
+            onDismiss = {
+                if (!testing) {
+                    testProfile = null
+                    testText = null
+                }
+            },
+            onCopy = { text ->
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Hamsafar test sites", text))
+            }
+        )
     }
 }
 

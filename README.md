@@ -29,6 +29,12 @@ app exposes on `127.0.0.1:PORT`. No VLESS/VMess/Trojan/Shadowsocks, no NDK, no G
 - **Ping**: per-proxy reachability (TCP connect, median of 3) and real latency through the proxy
   (handshake + small HTTP request, median of 3), colored chips, "Ping all", optional sort by
   latency and auto-ping on list open (default OFF).
+- **Test sites** per proxy: runs TCP → SOCKS5 → CONNECT (by domain and by IP) → TLS → HTTPS GET
+  for every URL in an editable list, through the proxy with protected sockets outside the TUN,
+  and reports each stage, the SOCKS reply code, the HTTP status and a verdict — this separates
+  "proxy problem" from "tunnel problem".
+- **Provider app** per proxy: the app that provides the local proxy (e.g. v2rayNG) is excluded
+  from the tunnel, so its own uplink never loops back through Hamsafar.
 - **App picker that lists all installed apps**: `QUERY_ALL_PACKAGES`, full list with a "show
   system apps" toggle, search, multi-select, manual package entry, and a first-run **Permissions
   check** (package visibility, MIUI-style OEM installed-apps permission, VPN consent,
@@ -36,7 +42,9 @@ app exposes on `127.0.0.1:PORT`. No VLESS/VMess/Trojan/Shadowsocks, no NDK, no G
 - Rule overview screen (all effective rules in evaluation order) and per-connection decision logs
   (`decide <ip:port> -> <decision> route=<id> rule=<entryId>`).
 - No DNS leak: fake-DNS pool `198.18.0.0/15` keeps the domain and hands it to the proxy via
-  `ATYP_DOMAIN` / `CONNECT host:port`; DNS on :53 follows the same routing.
+  `ATYP_DOMAIN` / `CONNECT host:port`; DNS on :53 follows the same routing. Since v0.7.13
+  **every routed domain** gets a fake IP (AAAA is answered empty), so routing does not depend
+  on reading the TLS ClientHello.
 - Default action, kill-switch, UDP-over-proxy toggle, DNS mode selector.
 - Persian (فارسی) and English UI, RTL-aware.
 - No analytics, no telemetry.
@@ -99,9 +107,13 @@ provider apps move into the global app exclusions. **Export a backup before upgr
 - ~64 KB TCP receive window (no window scaling in the relay) — throughput on far/high-latency
   proxies is capped.
 - Fragmented IP packets are dropped; no ICMP.
-- IPv6 is routed into the TUN and dropped unless the route can carry it; QUIC (UDP 443) is
+- IPv6 is answered with empty NOERROR and dropped if routed into the TUN; QUIC (UDP 443) is
   tunnelled only with UDP-over-proxy enabled, otherwise blocked and the client falls back to TCP.
-- Exactly one VPN at a time — Android allows a single `VpnService`.
+- **ECH**: with TLS Encrypted ClientHello the visible (outer) SNI is a public name (e.g.
+  `cloudflare-ech.com`), so flows without a fake-IP name are routed by IP rules instead of by
+  domain (`ech-detected` in the log). Domains resolved inside the tunnel are unaffected.
+- Android allows only one active `VpnService`. A proxy-only client such as v2rayNG is unaffected,
+  but set its **Provider app** on the proxy profile so its uplink is excluded from the tunnel.
 
 ## License
 

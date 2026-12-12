@@ -3,6 +3,41 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.13] — 2026-12-12
+
+### Added — per-flow observability that can prove a dial worked
+- `up-connect flow=<id> uid=<pkg> route=<profile> target=<host>:<port> stage=<...> socksReply=0xNN|http ms=<n> err=<Class: msg>` for every upstream attempt (direct and proxied); `socks-greeting`, `socks-auth`, `socks-connect`, `http-connect` stages.
+- `flow-close flow=<id> reason=<client-fin|client-rst|upstream-fin|upstream-rst|timeout|error|blocked|...> up=<bytes> down=<bytes> durMs=<n> firstByteMs=<n|-> head=<16 hex bytes>`; success lines capped at 3 per (uid, host), failures always kept.
+- `profile-health <name> alive|dead reason=<tcp-refused|timeout|socks-auth|socks-reply 0xNN>` with the 30 s cooldown start/end.
+- `matched=` now prints `route:<name>:entry:<id>`, `route:<name>:full-include`, `global-exclude:<id>` or `default-action` instead of a contradictory label.
+- In-app log ring buffer raised 800 → 20 000 lines.
+
+### Added — "Test sites" per proxy (proves where the fault is)
+- Each proxy card has **Test sites**: connects to the proxy with protected sockets (outside the TUN), runs TCP/socks-greeting/socks-auth/socks-connect twice (DOMAIN target and IP target), TLS handshake and a small HTTPS request for every URL in the editable list (default google generate_204, claude.ai, chatgpt.com, x.com).
+- Per-stage timing, SOCKS reply code, HTTP status and a one-line verdict; copyable into the log.
+
+### Changed — routing no longer depends on SNI sniffing
+- **Fake-IP for every routed domain** (198.18.0.0/15): every A answer for a non-DIRECT name is rewritten to a fake IP and remembered (fake ↔ name, LRU), so the route is decided from DNS alone. DIRECT/global-excluded names keep real answers; poisoned handling unchanged.
+- **AAAA always answered empty NOERROR** (data plane is IPv4-only), for every zone, including DIRECT names.
+- SNI/Host sniffing stays only as the fallback for flows without a domain (hardcoded IPs, DoH, cached IPs): HTTP `Host:` header for port 80 (`HttpHost`), ClientHellos split over segments and >1.4 KB (post-quantum) parse correctly, and an ECH extension (`0xFE0D`) marks the outer SNI untrusted → `ech-detected` and the flow is routed by fake-map/IP rules.
+- New advanced setting "Legacy SNI-wait mode" (default OFF) restores the old hold-until-SNI behaviour for comparison. The default path now waits at most 1.5 s (`SNI_WAIT_MS`) before dialing by IP.
+
+### Fixed — the SNI-wait path that every failing flow used
+- The relay (SYN-ACK) now exists **before** the upstream dial, with one relay and one ISN per flow for its whole life; previously a second relay with a different ISN was created after connect, so uploads worked while downloads stalled (out-of-window) and the SYN was retransmitted ~1/s.
+- Buffered ClientHello bytes are fully replayed after connect, and client bytes arriving during connect are queued (64 KB cap) instead of lost.
+- Sinkhole-looking destinations on 443/8443/80 are held for SNI instead of being RST.
+
+### Added — proxy loop protection
+- Optional **Provider app** on each profile (app picker). The app is added to the tunnel's global exclusions and to `disallowedPackages()`, so the proxy's own upstream traffic never re-enters Hamsafar.
+- `loop-suspect` is logged and the flow goes DIRECT when a flow from the provider app is routed to its own proxy; local-host profiles without a provider app show a warning.
+- "Only one VpnService" claim removed from docs: it does not explain a proxy-only client failing; the loop/exclusion explanation does.
+
+### Added — Explain for a flow
+- Tap any decide/up-connect line in the log viewer → full evaluation: every global/route/include/exclude entry with its reason, the selected route and the result label.
+
+### Tests
+- New unit tests: fake-IP for all domains, AAAA-empty behaviour, ECH/oversized/split ClientHellos, HTTP Host sniffing, relay before upstream connect, data before client ACK, loop/app exclusion, `matchedLabel`, `explainDetailed`, app-only rules matching without SNI.
+
 ## [0.7.12] — 2026-12-12
 
 ### Fixed — route detail and overview screens compiled the whole rule set on every frame

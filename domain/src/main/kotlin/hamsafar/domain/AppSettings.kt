@@ -60,7 +60,17 @@ data class AppSettings(
      * send the flow through the first enabled proxy instead of dialing a
      * dead address.
      */
-    val poisonedDnsFallback: Boolean = true
+    val poisonedDnsFallback: Boolean = true,
+    /**
+     * v0.7.13 legacy behaviour: hold real-IP flows and read the TLS
+     * ClientHello before dialing, so domain rules can decide them. OFF by
+     * default — with fake-IP on for every domain, the domain is already
+     * known before the flow exists, and SNI-wait only adds latency and
+     * fragile buffering. Kept as a switch for on-device comparison.
+     */
+    val legacySniWait: Boolean = false,
+    /** Newline-separated URLs used by the in-app "Test sites" self-test. */
+    val testUrls: String = DEFAULT_TEST_URLS
 ) {
     /** Route decision applied to flows that match no route. */
     fun defaultAction(): RouteDecision =
@@ -80,5 +90,19 @@ data class AppSettings(
 
     companion object {
         const val DEFAULT_LOCAL_PROXY_PORT = 10800
+
+        val DEFAULT_TEST_URLS: String = listOf(
+            "https://www.google.com/generate_204",
+            "https://claude.ai",
+            "https://chatgpt.com",
+            "https://x.com"
+        ).joinToString("\n")
+
+        /** Parsed [testUrls], robust to blank input. */
+        fun parseTestUrls(raw: String): List<String> =
+            raw.split('\n', ',', ' ')
+                .map { it.trim() }
+                .filter { it.startsWith("http://") || it.startsWith("https://") }
+                .ifEmpty { DEFAULT_TEST_URLS.lines() }
     }
 }

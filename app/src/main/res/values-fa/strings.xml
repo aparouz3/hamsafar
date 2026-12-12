@@ -171,6 +171,12 @@
     <string name="proxy_delete_route_in_use">این پروکسی در مسیرها استفاده می‌شود. آن مسیرها هم حذف می‌شوند.</string>
     <string name="action_add">افزودن</string>
     <string name="ping_now">پینگ</string>
+    <string name="selftest_button">تست سایت‌ها</string>
+    <string name="proxy_provider_app">اپ ارائه‌دهنده (اختیاری)</string>
+    <string name="proxy_provider_app_clear">حذف اپ ارائه‌دهنده</string>
+    <string name="proxy_provider_app_loop_hint">این پروکسی روی 127.0.0.1 است ولی اپ ارائه‌دهنده تنظیم نشده. اپی که آن را اجرا می‌کند ممکن است ترافیک خودش را دوباره داخل همسفر بیندازد.</string>
+    <string name="settings_legacy_sni_wait">حالت قدیمی انتظار SNI (اشکال‌زدایی)</string>
+    <string name="settings_test_urls">آدرس‌های تست (هر خط یک URL)</string>
     <string name="ping_all">پینگ همه</string>
     <string name="ping_never">تست نشده</string>
     <string name="ping_result">%1$d میلی‌ثانیه</string>

@@ -16,7 +16,15 @@ object HttpConnect {
 
     private const val MAX_HEADER_BYTES = 8192
 
-    fun connect(input: InputStream, output: OutputStream, proxy: ProxyProfile, host: String, port: Int) {
+    fun connect(
+        input: InputStream,
+        output: OutputStream,
+        proxy: ProxyProfile,
+        host: String,
+        port: Int,
+        trace: ((stage: String, code: Int) -> Unit)? = null
+    ) {
+        trace?.invoke("http-connect", -1)
         val authority = if (host.contains(':') && !host.startsWith("[")) "[$host]:$port" else "$host:$port"
         val sb = StringBuilder()
         sb.append("CONNECT ").append(authority).append(" HTTP/1.1\r\n")
@@ -37,6 +45,7 @@ object HttpConnect {
         }
         val code = parts[1].toIntOrNull()
             ?: throw ProxyDialException("http proxy: bad status line: $statusLine")
+        trace?.invoke("http-status", code)
         if (code == 407) throw ProxyDialException("http proxy: authentication required (407)")
         if (code !in 200..299) throw ProxyDialException("http proxy: CONNECT rejected with $code")
 

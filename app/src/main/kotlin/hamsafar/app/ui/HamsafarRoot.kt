@@ -12,6 +12,8 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -298,8 +300,12 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
     var port by remember { mutableStateOf(initial?.port?.toString() ?: "1080") }
     var username by remember { mutableStateOf(initial?.username ?: "") }
     var password by remember { mutableStateOf(initial?.password ?: "") }
+    var providerApp by remember { mutableStateOf(initial?.providerApp) }
+    var showPicker by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val appName = remember(providerApp) { providerApp?.let { appNameResolver(context)(it) } }
+    val loopWarning = providerApp == null && (host.trim() == "127.0.0.1" || host.trim().equals("localhost", true))
     val errNameRequired = stringResource(R.string.error_name_required)
     val errHostRequired = stringResource(R.string.error_host_required)
     val errPortInvalid = stringResource(R.string.error_port_invalid)
@@ -349,6 +355,25 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    if (providerApp == null) stringResource(R.string.proxy_provider_app)
+                    else stringResource(R.string.proxy_provider_app) + ": " + (appName ?: providerApp)
+                )
+            }
+            if (providerApp != null) {
+                TextButton(onClick = { providerApp = null }) {
+                    Text(stringResource(R.string.proxy_provider_app_clear))
+                }
+            }
+            if (loopWarning) {
+                Text(
+                    stringResource(R.string.proxy_provider_app_loop_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             error?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error)
@@ -370,6 +395,7 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
                                 port = portNum,
                                 username = username.takeIf { it.isNotBlank() },
                                 password = password.takeIf { it.isNotEmpty() },
+                                providerApp = providerApp,
                                 enabled = initial?.enabled ?: true
                             ).sanitized()
                             scope.launch {
@@ -415,6 +441,16 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
+    if (showPicker) {
+        AppPickerDialog(
+            initialSelected = if (providerApp == null) emptySet() else setOf(providerApp!!),
+            onDismiss = { showPicker = false },
+            onConfirm = { picked ->
+                providerApp = picked.firstOrNull()
+                showPicker = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -445,6 +481,9 @@ private fun SettingsScreen(
     var testing by remember { mutableStateOf(false) }
     var sinkholeText by remember(settings.suspectSinkholeCidrs) {
         mutableStateOf(settings.suspectSinkholeCidrs)
+    }
+    var testUrlsText by remember(settings.testUrls) {
+        mutableStateOf(settings.testUrls)
     }
     var portText by remember(settings.localProxyPort) {
         mutableStateOf(settings.localProxyPort.toString())
@@ -543,6 +582,29 @@ private fun SettingsScreen(
                     scope.launch { container.settings.update { it.copy(sortByLatency = v) } }
                 }
             )
+            SwitchRow(
+                label = stringResource(R.string.settings_legacy_sni_wait),
+                checked = settings.legacySniWait,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(legacySniWait = v) } }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = testUrlsText,
+                onValueChange = { testUrlsText = it },
+                label = { Text(stringResource(R.string.settings_test_urls)) },
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = {
+                    val v = testUrlsText.trim().ifEmpty { AppSettings.DEFAULT_TEST_URLS }
+                    scope.launch { container.settings.update { it.copy(testUrls = v) } }
+                },
+                enabled = testUrlsText.trim() != settings.testUrls
+            ) { Text(stringResource(R.string.action_save)) }
             Spacer(Modifier.height(20.dp))
             Text(stringResource(R.string.settings_dns_mode), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
@@ -670,9 +732,19 @@ private fun SettingsScreen(
                 }
             )
         }
+        var explainText by remember { mutableStateOf<String?>(null) }
         if (showLog) {
             TunnelLogDialog(
                 dump = TunnelLog.dump(),
+                onExplain = { line ->
+                    val flow = parseLogLineForExplain(line)
+                    val snap = HamsafarVpnService.active?.snapshot()
+                    explainText = when {
+                        flow == null -> "Tap a `decide` or `up-connect` line to explain it.\n\n$line"
+                        snap == null -> "Start the tunnel so the active routing snapshot is available.\n\nParsed: $flow"
+                        else -> snap.router().explainDetailed(flow).joinToString("\n")
+                    }
+                },
                 onDismiss = { showLog = false },
                 onCopy = {
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -683,6 +755,24 @@ private fun SettingsScreen(
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, text)
                     context.startActivity(Intent.createChooser(send, "Share tunnel log"))
+                }
+            )
+        }
+        explainText?.let { body ->
+            AlertDialog(
+                onDismissRequest = { explainText = null },
+                title = { Text("Explain route") },
+                text = {
+                    Text(
+                        body,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { explainText = null }) { Text("Close") }
                 }
             )
         }
@@ -727,25 +817,70 @@ private fun runDnsSelfTest(): String {
     return sb.toString()
 }
 
+/**
+ * Parses a `decide`/`up-connect`/`flow-close` log line back into a [FlowInfo]
+ * so the Explain dialog can re-run routing evaluation for that flow.
+ * Returns null when the line carries no usable target.
+ */
+private fun parseLogLineForExplain(line: String): hamsafar.domain.FlowInfo? {
+    fun after(token: String): String? =
+        line.substringAfter(token, "").takeIf { it.isNotEmpty() }?.substringBefore(' ')
+            ?: null
+    val dst = after("dst=")
+    val target = after("target=")
+    val domainField = after("domain=")?.takeIf { it != "-" && it != "none" }
+    val uidPkg = after("uid=")
+    var host: String? = domainField
+    var port = 443
+    if (host == null && target != null) {
+        host = target.substringBeforeLast(':', target)
+        port = target.substringAfterLast(':', "443").toIntOrNull() ?: 443
+    }
+    var ip = ""
+    if (dst != null) {
+        ip = dst.substringBeforeLast(':', dst)
+        port = dst.substringAfterLast(':', "$port").toIntOrNull() ?: port
+    }
+    if (host == null && target == null && ip.isEmpty()) return null
+    if (host == null && hamsafar.domain.net.HostResolver.isIpLiteral(ip)) host = null
+    val pkg = uidPkg?.takeIf { it.contains('.') }
+    return hamsafar.domain.FlowInfo(
+        protocol = hamsafar.domain.FlowInfo.Protocol.TCP,
+        srcIp = "172.19.0.1",
+        dstIp = ip,
+        srcPort = 0,
+        dstPort = port,
+        uid = -1,
+        packageName = pkg,
+        domain = host?.lowercase()
+    )
+}
+
 @Composable
 private fun TunnelLogDialog(
     dump: String,
+    onExplain: (String) -> Unit,
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit
 ) {
     val text = dump.ifEmpty { "(log is empty — start the tunnel first)" }
+    val lines = remember(dump) { dump.lines().takeLast(1500) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tunnel log") },
+        title = { Text("Tunnel log — tap a decide/up-connect line to explain") },
         text = {
-            Text(
-                text,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
-            )
+            LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                items(lines.size) { i ->
+                    Text(
+                        lines[i],
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onExplain(lines[i]) }
+                    )
+                }
+            }
         },
         confirmButton = {
             TextButton(onClick = { onCopy(text) }) { Text("Copy") }

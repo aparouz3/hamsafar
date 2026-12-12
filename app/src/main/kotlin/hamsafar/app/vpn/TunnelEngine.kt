@@ -59,7 +59,10 @@ class TunnelEngine(
 ) {
     companion object {
         const val MTU = 1500
-        private const val MAX_PENDING_BYTES = 16384
+        /** Client bytes held while the upstream dial is in flight. */
+        private const val MAX_PENDING_BYTES = 65536
+        /** Bounded SNI sniff in the new default mode (legacy waits forever). */
+        private const val SNI_WAIT_MS = 1_500L
         private const val MAX_READ = 32767
         private const val WRITE_QUEUE = 512
         private const val DNS_TTL_SEC = 3600
@@ -192,13 +195,27 @@ class TunnelEngine(
      */
     private fun isSinkholeAddress(ip: String): Boolean = snapshot.isSinkhole(ip)
 
-    /** Connects to [profile] and completes the SOCKS5/HTTP handshake. */
+    /**
+     * Connects to [profile] and completes the SOCKS5/HTTP handshake, logging
+     * one `up-connect` line per attempt with the stage it reached, the SOCKS
+     * reply / HTTP status, the elapsed time and the error. Without that line
+     * a report saying "no dial errors" proved nothing.
+     */
     private fun openViaProxy(
         profile: ProxyProfile,
         targetHost: String,
-        targetPort: Int
+        targetPort: Int,
+        flowId: Long = 0L,
+        uidLabel: String = "-"
     ): Socket {
         var s: Socket? = null
+        val t0 = System.currentTimeMillis()
+        var stage = "tcp"
+        var reply = -1
+        val trace: (String, Int) -> Unit = { name, code ->
+            stage = name
+            if (code >= 0) reply = code
+        }
         try {
             s = newDialSocket()
             if (!protectSocket(s)) throw ProxyDialException("protect() failed for proxy socket")
@@ -206,18 +223,38 @@ class TunnelEngine(
                 ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
             s.connect(InetSocketAddress(addr, profile.port), DIAL_TIMEOUT_MS)
             s.soTimeout = DIAL_TIMEOUT_MS
+            trace("tcp", -1)
             val ins = s.getInputStream()
             val outs = s.getOutputStream()
             when (profile.type) {
-                ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, targetHost, targetPort)
-                ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, targetHost, targetPort)
+                ProxyType.SOCKS5 -> Socks5.handshake(ins, outs, profile, targetHost, targetPort, trace)
+                ProxyType.HTTP -> HttpConnect.connect(ins, outs, profile, targetHost, targetPort, trace)
             }
             s.soTimeout = 0
+            trace("ok", -1)
+            log(
+                "up-connect flow=$flowId uid=$uidLabel route=${profile.name}" +
+                    " target=$targetHost:$targetPort stage=ok" +
+                    " socksReply=${fmtReply(reply)} ms=${System.currentTimeMillis() - t0}"
+            )
             return s
         } catch (e: Exception) {
             closeQuietly(s)
+            log(
+                "up-connect flow=$flowId uid=$uidLabel route=${profile.name}" +
+                    " target=$targetHost:$targetPort stage=$stage" +
+                    " socksReply=${fmtReply(reply)} ms=${System.currentTimeMillis() - t0}" +
+                    " ok=no err=${e.javaClass.simpleName}: ${e.message}"
+            )
             throw e
         }
+    }
+
+    /** SOCKS reply as 0xNN, HTTP status as the number, "-" when unseen. */
+    private fun fmtReply(reply: Int): String = when {
+        reply < 0 -> "-"
+        reply > 0xFF -> reply.toString()
+        else -> "0x%02x".format(reply)
     }
 
     /** Protected direct socket to [host]:[port]. */
@@ -425,7 +462,29 @@ class TunnelEngine(
 
     // ------------------------------------------------------------------ TCP
 
+    /** Monotonic flow ids make every log line of one flow correlatable. */
+    private val nextFlowId = java.util.concurrent.atomic.AtomicLong(1L)
+    /** Success lines per (uid, host) are kept for the first N flows only. */
+    private val loggedSuccess = ConcurrentHashMap<String, Int>()
+    private val FIRST_SUCCESS_PER_HOST = 3
+
     private inner class TcpFlow(val key: FlowKey, private val synSeq: Int) : TcpRelay.Sink {
+        /** Stable id for correlating all log lines of this flow. */
+        val id: Long = nextFlowId.getAndIncrement()
+        /**
+         * One ISN for the whole flow. TcpRelay used to pick a random ISN per
+         * instance; the SNI-wait path builds relay #1 (before dial) and
+         * relay #2 (after dial) and the client accepted relay #1's SYN-ACK,
+         * so every byte relay #2 sent had an out-of-window seq and the
+         * kernel silently dropped it: connected, uploads fine, downloads
+         * dead. Every relay for this flow must use this value.
+         */
+        private val ourIsn: Int = kotlin.random.Random.nextInt()
+        private val createdAtMs = System.currentTimeMillis()
+        private var firstByteMs = -1L
+        private var firstUpHex: String? = null
+        private var closeReason = "error"
+        private var closedLogged = false
         private val lock = Any()
         private var relay: TcpRelay? = null
         private var socket: Socket? = null
@@ -442,18 +501,43 @@ class TunnelEngine(
          * back to routing by IP instead of an RST.
          */
         private var pendingBySni = false
+        /** Epoch ms after which a bounded SNI sniff gives up and routes by IP. */
+        private var sniWaitUntilMs = 0L
         /** Buffered DNS-over-TCP stream when the flow targets the fake resolver. */
         private var dnsTcp: java.io.ByteArrayOutputStream? = null
 
         fun start() {
             bumpFlows(1)
+            // Answer the client's SYN immediately and buffer its first bytes:
+            // dialing (up to 7 s per proxy) before the SYN-ACK made the client
+            // retransmit its SYN once a second, and a relay built after the
+            // dial then dropped everything the client had already sent.
+            synchronized(lock) {
+                if (dead.get()) return
+                pending = java.io.ByteArrayOutputStream(8192)
+                ensureRelayLocked()
+            }
             try {
                 dialers.execute { dial() }
             } catch (e: Exception) {
+                closeReason = "dial-rejected"
                 log("dial rejected: ${e.message}")
                 sendRstToClient()
                 finishQuietly()
             }
+        }
+
+        /** Creates the single relay for this flow if it does not exist yet. */
+        private fun ensureRelayLocked() {
+            if (relay != null) return
+            relay = TcpRelay(
+                flow = key,
+                clientIsn = synSeq,
+                initialSeq = ourIsn,
+                mtu = MTU,
+                sink = this,
+                emit = { packet -> writeTun(packet) }
+            )
         }
 
         fun feed(buf: ByteArray, seg: IpPacket.Tcp) {
@@ -470,17 +554,14 @@ class TunnelEngine(
             val flow = flowInfo(key, FlowInfo.Protocol.TCP)
             val explained = snapshot.explain(flow)
             val source = if (flow.domain != null) "fake-map" else "none"
-            val matched = explained.matchedEntryId
-                ?: if (explained.globalExclusion) "global-exclusion"
-                else if (explained.routeId != null) "full-include" else "default"
             log(
-                "decide ${flow.dstIp}:${flow.dstPort}" +
+                "decide flow=$id ${flow.dstIp}:${flow.dstPort}" +
                     " domain=${flow.domain ?: "-"} src=$source" +
                     (if (flow.uid >= 0) " uid=${flow.packageName ?: flow.uid}" else " uid=?") +
                     " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
                     (if (explained.globalExclusion) " global-exclusion" else "") +
-                    " matched=$matched" +
+                    " matched=${snapshot.router().matchedLabel(explained)}" +
                     (if (explained.poisonedDestination) " poisoned-dest" else "")
             )
             if (key.dstIp == fakeDnsAddress) {
@@ -493,19 +574,22 @@ class TunnelEngine(
                     // fake resolver: RST at once so Android falls back to
                     // plain DNS instead of waiting on a silent drop.
                     log("dns-fastfail ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (RST)")
+                    closeReason = "dns-fastfail"
                     sendRstToClient()
                     finishQuietly()
                 }
                 return
             }
             if (isSinkholeAddress(key.dstIp)) {
-                if (key.dstPort == 443 || key.dstPort == 8443) {
+                if (key.dstPort == 443 || key.dstPort == 8443 || key.dstPort == 80) {
                     // DNS for this host was poisoned (ISP intercept). Do not RST:
-                    // read the TLS ClientHello and dial the SNI host instead.
-                    log("sinkhole SNI wait ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    // read the TLS ClientHello or HTTP Host and dial it instead.
+                    log("sinkhole SNI wait flow=$id ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    pendingBySni = true
                     startPendingSni()
                 } else {
-                    log("drop suspect sinkhole flow ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    closeReason = "sinkhole-non-tls"
+                    log("drop suspect sinkhole flow=$id ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
                     sendRstToClient()
                     finishQuietly()
                 }
@@ -516,16 +600,20 @@ class TunnelEngine(
                 // map): dialing 198.18.x.x only burns the 7 s timeout. RST now
                 // so the client retries with fresh DNS.
                 log("stale fake ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (RST)")
+                closeReason = "stale-fake"
                 sendRstToClient()
                 finishQuietly()
                 return
             }
-            if (flow.domain == null && isTlsPort(key.dstPort) && snapshot.needsSni(flow)) {
+            if (flow.domain == null && (isTlsPort(key.dstPort) || key.dstPort == 80) && snapshot.needsSni(flow)) {
                 // Real-IP destination and a domain-scoped include could apply:
                 // the route depends on the SNI, which only the ClientHello
-                // carries. Buffer it, then route by host.
-                log("sni wait ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (domain rules in play)")
+                // carries. Buffer it, then route by host. Legacy mode waits
+                // indefinitely; the default gives the client SNI_WAIT_MS and
+                // then routes by IP so a broken hello cannot stall the flow.
+                log("sni wait flow=$id ${flow.dstIp}:${flow.dstPort} uid=${flow.uid} (domain rules in play)")
                 pendingBySni = true
+                if (!snapshot.settings.legacySniWait) sniWaitUntilMs = System.currentTimeMillis() + SNI_WAIT_MS
                 startPendingSni()
                 return
             }
@@ -534,9 +622,18 @@ class TunnelEngine(
 
         /** Applies [explained] to a flow: proxy chain, direct, or block. */
         private fun connect(flow: FlowInfo, explained: hamsafar.domain.RouteExplanation) {
+            // A provider app's own upstream traffic must never re-enter the
+            // tunnel routed at its own proxy (chained proxy / retry storm).
+            val pkg = flow.packageName
+            if (pkg != null && snapshot.disallowedPackages().contains(pkg)) {
+                log("app-excluded flow=$id uid=$pkg target=${flow.dstIp}:${flow.dstPort} -> direct")
+                dialDirect(flow)
+                return
+            }
             when (val decision = explained.decision) {
                 RouteDecision.Block -> {
-                    log("block TCP ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
+                    closeReason = "blocked"
+                    log("block TCP flow=$id ${flow.dstIp}:${flow.dstPort} uid=${flow.uid}")
                     sendRstToClient()
                     finishQuietly()
                 }
@@ -570,7 +667,18 @@ class TunnelEngine(
         ) {
             var last: Exception? = null
             var skipped = 0
+            var loopSuspect = false
             for ((index, profile) in chain.withIndex()) {
+                // A flow produced by the very app that provides this proxy
+                // would be fed back into that proxy: a loop, not a route.
+                if (flow.packageName != null && profile.providerApp == flow.packageName) {
+                    loopSuspect = true
+                    log(
+                        "loop-suspect flow=$id uid=${flow.packageName} route=${profile.name}" +
+                            " target=$target (provider app traffic, forcing direct)"
+                    )
+                    continue
+                }
                 // A profile whose endpoint just refused/timed out is dead for
                 // everyone: retrying it per flow only burns DIAL_TIMEOUT_MS×N.
                 val coolingUntil = profileCooldownUntil[profile.id] ?: 0L
@@ -580,9 +688,14 @@ class TunnelEngine(
                     last = last ?: ProxyDialException("${profile.name} cooling down")
                     continue
                 }
+                if (coolingUntil in 1 until now) {
+                    // Cooldown ran out: say so once instead of silently retrying.
+                    profileCooldownUntil.remove(profile.id)
+                    log("profile-health ${profile.name} alive (cooldown ended)")
+                }
                 var s: Socket? = null
                 try {
-                    s = openViaProxy(profile, target, key.dstPort)
+                    s = openViaProxy(profile, target, key.dstPort, id, flow.packageName ?: flow.uid.toString())
                     profileCooldownUntil.remove(profile.id)
                     attachSocket(s, "proxy ${profile.name} target=$target dst=${flow.dstIp}:${flow.dstPort}")
                     if (index > 0) {
@@ -594,21 +707,41 @@ class TunnelEngine(
                     last = e
                     profileCooldownUntil[profile.id] = System.currentTimeMillis() + PROFILE_COOLDOWN_MS
                     log(
-                        "proxy dial failed (${profile.name}) ${flow.dstIp}:${flow.dstPort}: ${e.message}" +
-                            " — profile parked for ${PROFILE_COOLDOWN_MS / 1000}s"
+                        "profile-health ${profile.name} dead reason=${healthReason(e)}" +
+                            " (${e.message}) cooldown=${PROFILE_COOLDOWN_MS / 1000}s"
                     )
                 }
             }
+            if (loopSuspect && last == null) {
+                closeReason = "loop-suspect"
+                log("loop-suspect flow=$id target=$target -> direct (no non-loop proxy in chain)")
+                dialDirect(flow)
+                return
+            }
             log(
-                "all proxies failed ${flow.dstIp}:${flow.dstPort}: ${last?.message}" +
+                "all proxies failed flow=$id ${flow.dstIp}:${flow.dstPort}: ${last?.message}" +
                     if (skipped > 0) " (skipped $skipped cooling-down)" else ""
             )
             if (snapshot.settings.killSwitch) {
+                closeReason = "all-proxies-failed"
                 sendRstToClient()
                 finishQuietly()
             } else {
                 log("falling back to direct ${flow.dstIp}:${flow.dstPort}")
                 dialDirect(flow)
+            }
+        }
+
+        /** Short reason for `profile-health`, from the exception type/message. */
+        private fun healthReason(e: Exception): String {
+            val msg = e.message.orEmpty()
+            return when {
+                e is java.net.SocketTimeoutException -> "timeout"
+                msg.contains("refused", ignoreCase = true) -> "tcp-connect refused"
+                msg.contains("authentication", ignoreCase = true) -> "socks-auth"
+                msg.contains("socks5", ignoreCase = true) -> "socks-reply"
+                msg.contains("proxy host", ignoreCase = true) -> "proxy-dns"
+                else -> e.javaClass.simpleName
             }
         }
 
@@ -641,11 +774,20 @@ class TunnelEngine(
                 }
                 s.connect(InetSocketAddress(directAddr, key.dstPort), DIAL_TIMEOUT_MS)
                 s.soTimeout = 0
+                log(
+                    "up-connect flow=$id uid=${flow.packageName ?: flow.uid} route=direct" +
+                        " target=$target:${key.dstPort} stage=ok ms=0"
+                )
                 attachSocket(s, "direct target=$target dst=${flow.dstIp}:${flow.dstPort}")
             } catch (e: Exception) {
                 closeQuietly(s)
                 stats.directDialFailures++
+                log(
+                    "up-connect flow=$id uid=${flow.packageName ?: flow.uid} route=direct" +
+                        " target=$target:${key.dstPort} stage=tcp ok=no err=${e.javaClass.simpleName}: ${e.message}"
+                )
                 log("direct dial failed ${flow.dstIp}:${flow.dstPort} target=$target: ${e.message}")
+                closeReason = "direct-fail"
                 sendRstToClient()
                 finishQuietly()
             }
@@ -659,14 +801,8 @@ class TunnelEngine(
         private fun startPendingSni() {
             synchronized(lock) {
                 if (dead.get()) return
-                pending = java.io.ByteArrayOutputStream(8192)
-                relay = TcpRelay(
-                    flow = key,
-                    clientIsn = synSeq,
-                    mtu = MTU,
-                    sink = this,
-                    emit = { packet -> writeTun(packet) }
-                )
+                if (pending == null) pending = java.io.ByteArrayOutputStream(8192)
+                ensureRelayLocked()
             }
         }
 
@@ -675,13 +811,7 @@ class TunnelEngine(
             synchronized(lock) {
                 if (dead.get()) return
                 dnsTcp = java.io.ByteArrayOutputStream(1024)
-                relay = TcpRelay(
-                    flow = key,
-                    clientIsn = synSeq,
-                    mtu = MTU,
-                    sink = this,
-                    emit = { packet -> writeTun(packet) }
-                )
+                ensureRelayLocked()
             }
         }
 
@@ -721,42 +851,79 @@ class TunnelEngine(
         /** Called under [lock] for every client byte while no socket exists. */
         private fun maybeDialPending() {
             if (pendingDialStarted) return
+            if (!pendingBySni) return
             val p = pending ?: return
             val buf = p.toByteArray()
             when (val r = TlsSni.parse(buf, buf.size)) {
                 is TlsSni.Result.Found -> {
                     pendingDialStarted = true
-                    log("sni ${r.name} from ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
-                    try {
-                        dialers.execute { dialPendingHost(r.name) }
-                    } catch (e: Exception) {
-                        log("dial rejected: ${e.message}")
-                        sendRstToClient()
-                        finishQuietly()
-                    }
-                }
-
-                TlsSni.Result.Incomplete -> Unit
-
-                TlsSni.Result.NotTls -> {
-                    if (pendingBySni) {
-                        // Real-IP flow that was not TLS after all (or a
-                        // ClientHello without SNI): route it by IP.
-                        log("sni miss ${key.dstIp}:${key.dstPort} client:${key.srcPort} (not TLS)")
-                        pendingDialStarted = true
+                    sniWaitUntilMs = 0L
+                    if (r.ech) {
+                        // Outer SNI on an ECH ClientHello is a public cover
+                        // name (e.g. cloudflare-ech.com), not the real site.
+                        // Do not route by it: fall back to the fake-map/IP.
+                        log("ech-detected flow=$id outer=${r.name} ${key.dstIp}:${key.dstPort} client:${key.srcPort} (routing by IP)")
+                        launchDialNoDomain()
+                    } else {
+                        log("sni flow=$id ${r.name} from ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
                         try {
-                            dialers.execute { dialNoDomain() }
+                            dialers.execute { dialPendingHost(r.name) }
                         } catch (e: Exception) {
+                            closeReason = "dial-rejected"
                             log("dial rejected: ${e.message}")
                             sendRstToClient()
                             finishQuietly()
                         }
+                    }
+                    return
+                }
+
+                TlsSni.Result.Incomplete -> return
+
+                TlsSni.Result.NotTls -> {
+                    // On non-TLS flows (plain HTTP on port 80, etc.), try
+                    // reading the HTTP Host header before giving up on a name.
+                    when (val h = hamsafar.domain.net.HttpHost.parse(buf, buf.size)) {
+                        is hamsafar.domain.net.HttpHost.Result.Found -> {
+                            pendingDialStarted = true
+                            sniWaitUntilMs = 0L
+                            log("http-host flow=$id ${h.host} from ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
+                            try {
+                                dialers.execute { dialPendingHost(h.host) }
+                            } catch (e: Exception) {
+                                closeReason = "dial-rejected"
+                                sendRstToClient()
+                                finishQuietly()
+                            }
+                            return
+                        }
+                        hamsafar.domain.net.HttpHost.Result.Incomplete -> return
+                        hamsafar.domain.net.HttpHost.Result.NotHttp -> Unit
+                    }
+                    if (pendingBySni) {
+                        // Real-IP flow that was neither TLS nor HTTP/1.x: route by IP.
+                        log("sni miss flow=$id ${key.dstIp}:${key.dstPort} client:${key.srcPort} (not TLS/HTTP)")
+                        pendingDialStarted = true
+                        sniWaitUntilMs = 0L
+                        launchDialNoDomain()
                     } else {
-                        log("sinkhole flow not TLS ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
+                        closeReason = "sinkhole-not-tls"
+                        log("sinkhole flow not TLS flow=$id ${key.dstIp}:${key.dstPort} client:${key.srcPort}")
                         sendRstToClient()
                         finishQuietly()
                     }
                 }
+            }
+        }
+
+        private fun launchDialNoDomain() {
+            try {
+                dialers.execute { dialNoDomain() }
+            } catch (e: Exception) {
+                closeReason = "dial-rejected"
+                log("dial rejected: ${e.message}")
+                sendRstToClient()
+                finishQuietly()
             }
         }
 
@@ -766,15 +933,12 @@ class TunnelEngine(
             val flow = flowInfo(key, FlowInfo.Protocol.TCP).copy(domain = host)
             val explained = snapshot.explain(flow)
             stats.sniRecoveries++
-            val matched = explained.matchedEntryId
-                ?: if (explained.globalExclusion) "global-exclusion"
-                else if (explained.routeId != null) "full-include" else "default"
+            val matched = snapshot.router().matchedLabel(explained)
             log(
                 "decide host $host ${flow.dstIp}:${flow.dstPort}" +
                     " src=sni uid=${flow.packageName ?: flow.uid}" +
                     " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
-                    (if (explained.globalExclusion) " global-exclusion" else "") +
                     " matched=$matched" +
                     (if (explained.poisonedDestination) " poisoned-dest" else "")
             )
@@ -819,21 +983,18 @@ class TunnelEngine(
             if (dead.get()) return
             val flow = flowInfo(key, FlowInfo.Protocol.TCP)
             val explained = snapshot.explain(flow)
-            val matched = explained.matchedEntryId
-                ?: if (explained.globalExclusion) "global-exclusion"
-                else if (explained.routeId != null) "full-include" else "default"
+            val matched = snapshot.router().matchedLabel(explained)
             log(
                 "decide by-ip ${flow.dstIp}:${flow.dstPort}" +
                     " uid=${flow.packageName ?: flow.uid}" +
                     " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
-                    (if (explained.globalExclusion) " global-exclusion" else "") +
                     " matched=$matched"
             )
             connect(flow, explained)
         }
 
-        /** Socket is connected and tunneled; answers the client's SYN. */
+        /** Socket is connected and tunneled; flushes any bytes the client already sent. */
         private fun attachSocket(s: Socket, what: String) {
             synchronized(lock) {
                 if (dead.get()) {
@@ -850,24 +1011,30 @@ class TunnelEngine(
                             sentBytes += flush.size()
                         }
                     } catch (e: IOException) {
-                        log("flush pending failed ${key.dstIp}:${key.dstPort}: ${e.message}")
+                        closeReason = "flush-failed"
+                        log("flush pending failed flow=$id ${key.dstIp}:${key.dstPort}: ${e.message}")
                         closeQuietly(s)
                         socket = null
                         pending = null
+                        sendRstToClient()
+                        finishQuietly()
                         return
                     }
                 }
                 pending = null
-                relay = TcpRelay(
-                    flow = key,
-                    clientIsn = synSeq,
-                    mtu = MTU,
-                    sink = this,
-                    emit = { packet -> writeTun(packet) }
-                )
+                ensureRelayLocked()
             }
-            log("open TCP $what")
+            val flowKey = "${flowUidLabel()}@${hostFor(key)}"
+            val count = loggedSuccess.compute(flowKey) { _, v -> (v ?: 0) + 1 } ?: 1
+            if (count <= FIRST_SUCCESS_PER_HOST) {
+                log("open TCP flow=$id $what")
+            }
             thread(name = "hamsafar-tcp-read") { readUpstream(s) }
+        }
+
+        private fun flowUidLabel(): String {
+            val uid = uidLookup(FlowInfo.Protocol.TCP, key.srcIp, key.srcPort, key.dstIp, key.dstPort)
+            return if (uid >= 0) packageLookup(uid) ?: uid.toString() else "?"
         }
 
         private fun readUpstream(s: Socket) {
@@ -876,12 +1043,23 @@ class TunnelEngine(
                 val ins = s.getInputStream()
                 while (!dead.get()) {
                     val n = ins.read(buf)
-                    if (n < 0) break
+                    if (n < 0) {
+                        if (closeReason == "error") closeReason = "upstream-fin"
+                        break
+                    }
                     if (n == 0) continue
+                    if (firstByteMs < 0) {
+                        firstByteMs = System.currentTimeMillis() - createdAtMs
+                        firstUpHex = buf.copyOfRange(0, minOf(n, 16))
+                            .joinToString("") { "%02x".format(it) }
+                    }
                     recvBytes += n
                     synchronized(lock) { relay?.onUpstreamData(buf, 0, n) }
                 }
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                if (closeReason == "error") {
+                    closeReason = if (e.message?.contains("reset", ignoreCase = true) == true) "upstream-rst" else "error"
+                }
             } finally {
                 synchronized(lock) { relay?.onUpstreamClosed() }
                 // Downstream EOF: our side is done; the client's FIN tears
@@ -915,7 +1093,7 @@ class TunnelEngine(
                     return
                 }
                 p.write(data, off, len)
-                maybeDialPending()
+                if (pendingBySni) maybeDialPending()
                 return
             }
             try {
@@ -925,10 +1103,16 @@ class TunnelEngine(
                     sentBytes += len
                 }
             } catch (e: IOException) {
-                log("upstream write failed: ${e.message}")
+                log("upstream write failed flow=$id: ${e.message}")
+                closeReason = "upstream-write-error"
                 sendRstToClient()
                 finishQuietly()
             }
+        }
+
+        override fun closeReason(reason: String) {
+            closeReason = reason
+            close()
         }
 
         override fun close() {
@@ -938,16 +1122,33 @@ class TunnelEngine(
                 closeQuietly(socket)
                 socket = null
             }
+            logCloseIfNeeded()
             removeFlow(this)
         }
 
         fun tick(nowMs: Long) {
             var done = false
+            var expired = false
             synchronized(lock) {
+                if (sniWaitUntilMs > 0 && nowMs >= sniWaitUntilMs && !pendingDialStarted && socket == null) {
+                    sniWaitUntilMs = 0
+                    pendingDialStarted = true
+                    expired = true
+                }
                 val r = relay
                 if (r != null) {
                     r.tick(nowMs)
                     done = r.closed
+                }
+            }
+            if (expired) {
+                log("sni wait timeout flow=$id ${key.dstIp}:${key.dstPort} (routing by IP)")
+                try {
+                    dialers.execute { dialNoDomain() }
+                } catch (e: Exception) {
+                    closeReason = "dial-rejected"
+                    sendRstToClient()
+                    finishQuietly()
                 }
             }
             if (done) {
@@ -976,7 +1177,24 @@ class TunnelEngine(
                 socket = null
                 relay = null
             }
+            logCloseIfNeeded()
             removeFlow(this)
+        }
+
+        private fun logCloseIfNeeded() {
+            if (closedLogged) return
+            closedLogged = true
+            val durMs = System.currentTimeMillis() - createdAtMs
+            val fb = if (firstByteMs >= 0) firstByteMs.toString() else "-"
+            val hex = if (recvBytes > 0 && durMs <= 2000 && firstUpHex != null) " head=$firstUpHex" else ""
+            // Keep failed/silent/short flows always; collapse repeated long
+            // healthy flows so the ring buffer isn't flooded.
+            val interesting = (sentBytes > 0 && recvBytes == 0L) ||
+                closeReason !in setOf("client-fin", "upstream-fin") ||
+                durMs <= 2000
+            if (interesting) {
+                log("flow-close flow=$id reason=$closeReason up=$sentBytes down=$recvBytes durMs=$durMs firstByteMs=$fb$hex")
+            }
         }
     }
 
@@ -1104,6 +1322,18 @@ class TunnelEngine(
 
             DnsMode.ROUTED -> {
                 val q = DnsCodec.parseQuery(payload, 0, payload.size)
+                if (q != null && q.type == DnsCodec.TYPE_AAAA) {
+                    val empty = DnsCodec.buildResponse(payload, payload.size, q, null, DNS_TTL_SEC)
+                    log("dns-ans ${q.name} t=28 -> - [aaaa->empty] ch=udp")
+                    writeTun(
+                        IpPacket.buildUdp(
+                            srcIp = p.dstIp, dstIp = p.srcIp,
+                            srcPort = 53, dstPort = dg.srcPort,
+                            payload = empty
+                        )
+                    )
+                    return
+                }
                 forwardDns(payload, p.dstIp, p.srcIp, dg.srcPort, q?.name, q?.type)
             }
         }
@@ -1117,6 +1347,24 @@ class TunnelEngine(
      * the message cannot be parsed — every outcome is logged as `dns-ans`
      * or `dns-fail` so the device log is decisive.
      */
+    /**
+     * True when [name] (with resolved [ip]) would be routed DIRECT by the
+     * current snapshot, so ROUTED DNS can leave its real A record intact.
+     */
+    private fun isDirectName(name: String, ip: String): Boolean {
+        val probe = FlowInfo(
+            protocol = FlowInfo.Protocol.TCP,
+            srcIp = "127.0.0.1",
+            dstIp = if (HostResolver.isIpLiteral(ip)) ip else "",
+            srcPort = 0,
+            dstPort = 443,
+            uid = -1,
+            packageName = null,
+            domain = name.lowercase()
+        )
+        return snapshot.route(probe) == RouteDecision.Direct
+    }
+
     private fun buildFakeDnsAnswer(payload: ByteArray, offset: Int, length: Int, channel: String): ByteArray? {
         val q = DnsCodec.parseQuery(payload, offset, length)
         if (q == null) {
@@ -1175,6 +1423,36 @@ class TunnelEngine(
                         var payloadOff = resp.offset
                         var payloadLen = resp.length
                         var shown = firstIp ?: "-"
+                        // Domain knowledge must not depend on sniffing the
+                        // ClientHello: a real answer for a proxied domain is
+                        // rewritten to a fake IP so every later flow already
+                        // knows its name. DIRECT/excluded names keep the real
+                        // answer. AAAA is always empty NOERROR: the data plane
+                        // is IPv4-only and a real AAAA makes apps try IPv6
+                        // first, hit the drop rule below and stall.
+                        if (name != null && (tag == "real" || tag == "no-answer")) {
+                            val q2 = DnsCodec.parseQuery(query, 0, query.size)
+                            val qtype = type ?: q2?.type
+                            if (qtype == DnsCodec.TYPE_AAAA && q2 != null) {
+                                val empty = DnsCodec.buildResponse(query, query.size, q2, null, DNS_TTL_SEC)
+                                payloadBytes = empty
+                                payloadOff = 0
+                                payloadLen = empty.size
+                                shown = "-"
+                                tag = "aaaa->empty"
+                            } else if (tag == "real" && qtype == DnsCodec.TYPE_A && q2 != null && !isDirectName(name, shown)) {
+                                val fake = fakeDns.resolve(name)
+                                if (fake != null) {
+                                    val rebuilt = DnsCodec.buildResponse(query, query.size, q2, fake, DNS_TTL_SEC)
+                                    payloadBytes = rebuilt
+                                    payloadOff = 0
+                                    payloadLen = rebuilt.size
+                                    shown = fake
+                                    tag = "a->fake"
+                                    stats.fakeAnswers++
+                                }
+                            }
+                        }
                         // ROUTED mode used to hand poisoned answers straight to
                         // the app: everything blocked collapsed to the sinkhole
                         // IP and only SNI recovery could save the flow. Rewrite

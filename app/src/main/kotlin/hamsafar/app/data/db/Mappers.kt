@@ -123,7 +123,8 @@ fun ProxyEntity.toDomain(): ProxyProfile = ProxyProfile(
     port = port,
     username = username,
     password = password,
-    enabled = enabled
+    enabled = enabled,
+    providerApp = providerApp
 )
 
 fun ProxyProfile.toEntity(): ProxyEntity = ProxyEntity(
@@ -134,5 +135,6 @@ fun ProxyProfile.toEntity(): ProxyEntity = ProxyEntity(
     port = port,
     username = username,
     password = password,
-    enabled = enabled
+    enabled = enabled,
+    providerApp = providerApp
 )

@@ -18,7 +18,9 @@ data class ProxyEntity(
     val port: Int,
     val username: String?,
     val password: String?,
-    val enabled: Boolean
+    val enabled: Boolean,
+    /** Package of the app providing this proxy; excluded from the tunnel. */
+    val providerApp: String? = null
 )
 
 /**

@@ -38,6 +38,14 @@ class RoutingSnapshot(
 
     fun router(): TunnelRouter = router
 
+    /**
+     * Packages that must never enter the tunnel: app-only global exclusions
+     * plus any proxy's declared [ProxyProfile.providerApp].
+     */
+    fun disallowedPackages(): Set<String> =
+        router.disallowedPackages() +
+            proxies.values.mapNotNull { it.providerApp?.takeIf(String::isNotBlank) }
+
     /** True when [ip] is inside a configured DNS-poisoning sinkhole range. */
     fun isSinkhole(ip: String): Boolean = sinkhole.isSuspect(ip)
 

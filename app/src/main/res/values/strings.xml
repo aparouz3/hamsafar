@@ -173,6 +173,12 @@
     <string name="proxy_delete_route_in_use">This proxy is used by routes. Those routes will be removed with it.</string>
     <string name="action_add">Add</string>
     <string name="ping_now">Ping</string>
+    <string name="selftest_button">Test sites</string>
+    <string name="proxy_provider_app">Provider app (optional)</string>
+    <string name="proxy_provider_app_clear">Clear provider app</string>
+    <string name="proxy_provider_app_loop_hint">This proxy is on 127.0.0.1 but no provider app is set. The app that runs it may loop its own traffic back into Hamsafar.</string>
+    <string name="settings_legacy_sni_wait">Legacy SNI-wait mode (debug)</string>
+    <string name="settings_test_urls">Test-site URLs (one per line)</string>
     <string name="ping_all">Ping all</string>
     <string name="ping_never">not tested</string>
     <string name="ping_result">%1$d ms</string>

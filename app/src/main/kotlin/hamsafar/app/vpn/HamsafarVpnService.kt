@@ -96,6 +96,8 @@ class HamsafarVpnService : VpnService() {
     @Volatile
     private var currentSnapshot: RoutingSnapshot = RoutingSnapshot.empty()
 
+    fun snapshot(): RoutingSnapshot = currentSnapshot
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -148,7 +150,8 @@ class HamsafarVpnService : VpnService() {
                 container.globalExclusions.current()
                     .filter { it.enabled && it.isAppOnly }
                     .flatMap { it.apps }
-                    .toSet()
+                    .toSet() + container.proxies.current()
+                    .mapNotNull { it.providerApp?.takeIf(String::isNotBlank) }
             }
         }.getOrDefault(emptySet())
 

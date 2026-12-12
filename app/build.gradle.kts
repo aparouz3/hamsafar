@@ -17,8 +17,8 @@ android {
         applicationId = "hamsafar.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.7.12"
+        versionCode = 23
+        versionName = "0.7.13"
     }
 
     compileOptions {

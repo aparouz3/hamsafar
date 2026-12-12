@@ -43,6 +43,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.BLOCK_QUIC] = next.blockQuic
             prefs[Keys.SINKHOLE_CIDRS] = next.suspectSinkholeCidrs
             prefs[Keys.POISONED_FALLBACK] = next.poisonedDnsFallback
+            prefs[Keys.LEGACY_SNI_WAIT] = next.legacySniWait
+            prefs[Keys.TEST_URLS] = next.testUrls
         }
     }
 
@@ -61,7 +63,9 @@ class SettingsRepository(private val context: Context) {
         localProxyPort = get(Keys.LOCAL_PROXY_PORT) ?: AppSettings.DEFAULT_LOCAL_PROXY_PORT,
         blockQuic = get(Keys.BLOCK_QUIC) ?: true,
         suspectSinkholeCidrs = get(Keys.SINKHOLE_CIDRS) ?: "10.10.34.0/24",
-        poisonedDnsFallback = get(Keys.POISONED_FALLBACK) ?: true
+        poisonedDnsFallback = get(Keys.POISONED_FALLBACK) ?: true,
+        legacySniWait = get(Keys.LEGACY_SNI_WAIT) ?: false,
+        testUrls = get(Keys.TEST_URLS) ?: AppSettings.DEFAULT_TEST_URLS
     )
 
     private object Keys {
@@ -76,5 +80,7 @@ class SettingsRepository(private val context: Context) {
         val BLOCK_QUIC = booleanPreferencesKey("block_quic")
         val SINKHOLE_CIDRS = stringPreferencesKey("sinkhole_cidrs")
         val POISONED_FALLBACK = booleanPreferencesKey("poisoned_dns_fallback")
+        val LEGACY_SNI_WAIT = booleanPreferencesKey("legacy_sni_wait")
+        val TEST_URLS = stringPreferencesKey("test_urls")
     }
 }

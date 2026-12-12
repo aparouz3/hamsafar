@@ -30,13 +30,26 @@ object Socks5 {
     const val ATYP_DOMAIN = 0x03
     const val ATYP_IPV6 = 0x04
 
-    fun handshake(input: InputStream, output: OutputStream, proxy: ProxyProfile, host: String, port: Int) {
+    fun handshake(
+        input: InputStream,
+        output: OutputStream,
+        proxy: ProxyProfile,
+        host: String,
+        port: Int,
+        trace: ((stage: String, code: Int) -> Unit)? = null
+    ) {
         val useAuth = !proxy.username.isNullOrEmpty()
+        trace?.invoke("socks-greeting", -1)
         greeting(output, useAuth)
         readGreetingReply(input, useAuth)
-        if (useAuth) authenticate(input, output, proxy.username.orEmpty(), proxy.password.orEmpty())
+        if (useAuth) {
+            trace?.invoke("socks-auth", -1)
+            authenticate(input, output, proxy.username.orEmpty(), proxy.password.orEmpty())
+        }
+        trace?.invoke("socks-connect", -1)
         sendConnect(output, host, port)
-        readConnectReply(input)
+        val rep = readConnectReply(input, trace)
+        trace?.invoke("socks-reply", rep)
     }
 
     /** Method-negotiation bytes; user/pass is offered when credentials exist. */
@@ -111,10 +124,12 @@ object Socks5 {
         output.flush()
     }
 
-    fun readConnectReply(input: InputStream) {
+    /** Reads the CONNECT reply and returns its REP byte (0x00 = success). */
+    fun readConnectReply(input: InputStream, trace: ((stage: String, code: Int) -> Unit)? = null): Int {
         val ver = readByte(input)
         if (ver != VER) throw ProxyDialException("socks5: bad version $ver in connect reply")
         val rep = readByte(input)
+        trace?.invoke("socks-reply", rep)
         if (rep != 0x00) throw ProxyDialException("socks5: connect failed: ${replyName(rep)}")
         skipByte(input) // RSV
         when (val atyp = readByte(input)) {
@@ -123,6 +138,7 @@ object Socks5 {
             ATYP_DOMAIN -> skip(input, readByte(input) + 2)
             else -> throw ProxyDialException("socks5: bad address type $atyp in connect reply")
         }
+        return rep
     }
 
     fun replyName(rep: Int): String = when (rep) {

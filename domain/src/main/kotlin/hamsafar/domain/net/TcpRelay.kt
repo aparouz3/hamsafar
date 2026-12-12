@@ -27,6 +27,10 @@ class TcpRelay(
     interface Sink {
         fun write(data: ByteArray, off: Int, len: Int)
         fun close()
+        /** Same as [close] but records why the flow ended, for logging. */
+        fun closeReason(reason: String) {
+            close()
+        }
     }
 
     enum class State { ESTABLISHED, FIN_SENT, CLOSED }
@@ -65,7 +69,7 @@ class TcpRelay(
         lastActiveMs = nowMs
 
         if (seg.rst) {
-            closeInternal()
+            closeInternal("client-rst")
             return
         }
 
@@ -96,7 +100,7 @@ class TcpRelay(
             if (seg.seq + seg.payloadLength == clientNext) {
                 clientNext += 1
                 clientFin = true
-                sink.close()
+                sink.closeReason("client-fin")
                 needAck = true
                 if (!sentFin) maybeSendFin()
             } else {
@@ -139,7 +143,7 @@ class TcpRelay(
             if (nowMs - s.sentAtMs >= RETRANSMIT_MS) {
                 if (s.retries >= MAX_RETRIES) {
                     emitRst(mySeq, false)
-                    closeInternal()
+                    closeInternal("retransmit-limit")
                     return
                 }
                 emit(s.packet)
@@ -149,7 +153,7 @@ class TcpRelay(
         }
         if (nowMs - lastActiveMs > IDLE_TIMEOUT_MS) {
             emitRst(mySeq, false)
-            closeInternal()
+            closeInternal("timeout")
         }
     }
 
@@ -177,14 +181,14 @@ class TcpRelay(
             // We simply mark closed after sending FIN + client FIN seen:
             // the kernel will RST a stray retransmit cleanly.
             state = State.CLOSED
-            sink.close()
+            sink.closeReason("upstream-fin")
         }
     }
 
-    private fun closeInternal() {
+    private fun closeInternal(reason: String) {
         if (state == State.CLOSED) return
         state = State.CLOSED
-        sink.close()
+        sink.closeReason(reason)
     }
 
     private fun emitAck() {

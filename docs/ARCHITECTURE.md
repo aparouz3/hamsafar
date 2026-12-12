@@ -262,3 +262,90 @@ TCP quickly; real UDP-over-proxy does not exist yet.
 - Settings → Diagnostics → **DNS self-test**: resolves the blocked names through the system
   resolver and labels each answer (fake-IP / real / suspect sinkhole / private), then fetches
   one HTTPS URL.
+
+## 9. Domain knowledge without SNI (v0.7.13)
+
+The v0.7.12 problem: only poisoned names got fake IPs, every other name was answered with its
+real IP, so the route depended on parsing the ClientHello. That fails with ECH (outer SNI is a
+public name), with fragmented or oversized (post-quantum, >1.4 KB) hellos, with plain HTTP on
+port 80, and when the ISP poisons with a non-10.x address. v0.7.13 removes that dependency.
+
+### Fake-IP for every routed domain (default)
+
+- Every **A** answer to the fake resolver is rewritten to a fake IP from `198.18.0.0/15`
+  (`FakeDns` keeps domain ↔ fake-IP, LRU-recycled, TTL 3600 s), except names whose decision
+  is DIRECT because of a global exclusion with a domain list (`isDirectName`) — those keep
+  real answers so direct traffic resolves by the system resolver as before.
+- **AAAA is always answered empty NOERROR** (every zone, including DIRECT names): the data
+  plane is IPv4-only, so apps must not see a real IPv6 answer and stall on `drop IPv6`.
+- Poisoned answers keep the v0.7.5 handling (sinkhole detection, fallback, `poison-fb`).
+
+Consequence: `flow.domain` comes from the fake-map on essentially every flow, so routing is
+decided by uid + domain **before** any byte is sent, and the relay can be attached before the
+dial.
+
+### SNI / Host sniffing — fallback only
+
+Flows that arrive with a real IP and no fake-map name (hardcoded IPs, DoH, apps with cached
+IPs) still get sniffing:
+
+- **TLS:** `TlsSni` parses extension-by-extension, so ClientHellos split over several segments
+  (`Incomplete` until the last byte) and hellos larger than one MSS load (post-quantum key
+  shares) parse correctly. If an **ECH** extension (`0xFE0D`) is present the outer SNI is
+  untrusted; the flow is logged `ech-detected` and routed by fake-map/IP rules (by IP when
+  no name is known).
+- **HTTP/80:** `HttpHost` extracts the `Host:` header (8 KB cap) for unencrypted requests.
+
+The engine holds such a flow at most `SNI_WAIT_MS = 1.5 s` before dialing by IP. The
+"Legacy SNI-wait mode" advanced setting (default OFF) restores the old unbounded wait for
+side-by-side comparison on the device.
+
+### Relay before connect (mechanism fix)
+
+`TcpRelay` is created when the SYN arrives (`ensureRelayLocked`), so the client gets its
+SYN-ACK immediately with a single ISN that stays valid for the whole flow's life. Client bytes
+that arrive while the upstream is still connecting are buffered (64 KB cap) and replayed in
+order once the socket is attached. v0.7.12 created the relay only after connect and then a
+second relay with a different ISN; the client ACKed the first one, so the second's sequence
+numbers were out of window — uploads worked, downloads stalled, and the SYN was retransmitted
+about once per second.
+
+### Observability contract
+
+Every flow carries a numeric id (`flow=<id>`) through all its lines:
+
+- `decide flow=<id> ... matched=<route:<name>:entry:<id>|route:<name>:full-include|global-exclude:<id>|default-action>`
+- `up-connect flow=<id> uid=<pkg> route=<profile|direct> target=<host>:<port> stage=<tcp|socks-greeting|socks-auth|socks-connect|http-connect|ok|fail> socksReply=<0xNN|http> ms=<n> [err=<Class: msg>]`
+- `profile-health <name> alive|dead reason=<tcp-refused|timeout|socks-auth|socks-reply 0xNN>`
+- `flow-close flow=<id> reason=<client-fin|client-rst|upstream-fin|upstream-rst|timeout|error|blocked|direct-fail|dial-rejected> up=<n> down=<n> durMs=<n> firstByteMs=<n|-> head=<16 hex>`
+
+`up>0 down=0 firstByteMs=-` means "connected but the upstream never answered" — that plus
+`head=` (first upstream bytes on early closes) is what distinguishes a dead proxy from a
+broken relay. Success lines are capped at 3 per (uid, host); failures are always kept. The
+ring buffer holds 20 000 lines, and tapping a log line opens **Explain**, the full per-entry
+evaluation of that flow by `TunnelRouter.explainDetailed`.
+
+### Test sites (proxy self-test)
+
+`ProxySelfTest` (domain module) dials the proxy with **protected** sockets — bound with
+`Network.bindSocket` + `VpnService.protect`, so the probe never enters the TUN — and runs, per
+URL: TCP connect, SOCKS5 greeting/auth, CONNECT with the **domain** as target and again with
+the resolved **IP**, TLS handshake with SNI = domain, and a small HTTPS GET. Each step reports
+ok/fail, ms, SOCKS reply code and HTTP status; a verdict line separates "proxy cannot reach
+this site" from "proxy ok". `SiteTest` (app module) runs it from the proxy card and appends
+the report to the tunnel log.
+
+Interpretation: **Test sites passes + TUN traffic fails → the bug is in Hamsafar's
+TUN/SNI/relay path. Test sites fails → the proxy or its upstream is the cause.**
+
+### Provider apps and loops
+
+A proxy provided by another app on the phone (v2rayNG in proxy-only mode, MahsaNG) has its own
+uplink. If that uplink is captured by Hamsafar and routed back into the same local proxy, it
+loops. Each profile can name a **Provider app**: the package is added to `VpnService`'s
+`addDisallowedApplication` list and to `RoutingSnapshot.disallowedPackages()`, and the engine
+refuses to route that app's flows to its own proxy (`loop-suspect` → DIRECT). Profiles with
+`127.0.0.1`/`localhost` hosts and no provider app show a warning in the editor.
+
+The earlier claim "the proxy is dead because Android allows only one VpnService" is wrong for a
+proxy-only client (it never uses VpnService); it was removed from the docs.
