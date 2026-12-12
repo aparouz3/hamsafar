@@ -189,12 +189,16 @@ fun OverviewScreen(onBack: () -> Unit) {
     val appName = remember(context) { appNameResolver(context) }
     val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
 
-    val router = TunnelRouter(
-        routes = routes,
-        globalExclusions = globals + if (settings.lanBypass) LanBypass.entries() else emptyList(),
-        defaultAction = settings.defaultAction()
-    )
-    val shadowed = router.shadowedIncludeIds()
+    val lanBypass = settings.lanBypass
+    val defaultAction = settings.defaultAction()
+    val (router, shadowed) = remember(routes, globals, lanBypass, defaultAction) {
+        val r = TunnelRouter(
+            routes = routes,
+            globalExclusions = globals + if (lanBypass) LanBypass.entries() else emptyList(),
+            defaultAction = defaultAction
+        )
+        r to r.shadowedIncludeIds()
+    }
     val titles = routes.associate { it.id to routeTitle(it, proxies) }
 
     Scaffold(topBar = { HamsafarTopBar(stringResource(R.string.overview_title), onBack) }) { padding ->

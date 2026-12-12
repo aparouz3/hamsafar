@@ -3,6 +3,17 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.12] — 2026-12-12
+
+### Fixed — route detail and overview screens compiled the whole rule set on every frame
+`RouteDetailScreen` and `OverviewScreen` built a `TunnelRouter` (parsing every
+route entry: domains, CIDRs, ports, app lists) and ran `shadowedIncludeIds()`
+directly inside composition. `RouteDetailScreen` recomposes on every keystroke
+and every state change, so the UI thread recompiled all rules repeatedly —
+the multi-second freeze.
+- Both now compute the router and shadowed set once per data change inside
+  `remember(routes, globals, lanBypass, defaultAction)`.
+
 ## [0.7.11] — 2026-12-12
 
 ### Reverted — automatic "healthy proxy" fallback from 0.7.10

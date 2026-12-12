@@ -369,11 +369,17 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
     val scope = rememberCoroutineScope()
     val routes = loadedRoutes.orEmpty()
     val route = routes.firstOrNull { it.id == routeId }
-    val shadowed = TunnelRouter(
-        routes = routes,
-        globalExclusions = globals + if (settings.lanBypass) LanBypass.entries() else emptyList(),
-        defaultAction = settings.defaultAction()
-    ).shadowedIncludeIds()
+    val lanBypass = settings.lanBypass
+    val defaultAction = settings.defaultAction()
+    // Compiling every route entry (IP/CIDR/port parsing) is the expensive part;
+    // this screen recomposes on every keystroke, so keep it out of composition.
+    val shadowed = remember(routes, globals, lanBypass, defaultAction) {
+        TunnelRouter(
+            routes = routes,
+            globalExclusions = globals + if (lanBypass) LanBypass.entries() else emptyList(),
+            defaultAction = defaultAction
+        ).shadowedIncludeIds()
+    }
 
     var editing by remember { mutableStateOf<Pair<Boolean, RouteEntry?>?>(null) } // (isExclude, entry)
     var nameText by remember(routeId) { mutableStateOf<String?>(null) }
