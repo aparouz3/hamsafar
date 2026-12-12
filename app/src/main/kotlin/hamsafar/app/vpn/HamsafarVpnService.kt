@@ -22,6 +22,7 @@ import hamsafar.domain.localsocks.Socks5Server
 import hamsafar.domain.net.HostResolver
 import hamsafar.engine.RoutingSnapshot
 import hamsafar.engine.TunnelEngine
+import hamsafar.engine.TunnelLog
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
