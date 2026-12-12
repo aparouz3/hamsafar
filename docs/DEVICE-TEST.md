@@ -202,3 +202,29 @@ before and after each site; the new lines are what matter.
 - [ ] `quic block` lines show `uid=<n> (<package>)` when the uid is resolvable.
 
 Send back: the 30 s stats lines, every `reason=retransmit-limit` or queue-full line, and one `open TCP ... wnd scale` line per proxy.
+
+## 14. v0.7.15 — route isolation, freeze fix, ui-stall
+
+### Freeze re-test (the point of the watchdog)
+- [ ] Open **Routes**, open any route's page, open **Global exclusions**, and open the **app picker** repeatedly, including while the tunnel is running. All should open without a visible multi-second freeze.
+- [ ] In the log: every open shows `screen-open name=routes|route|globals ms=<n>`. Any freeze shows `ui-stall ms=<n> screen=<name> stack=<top frames>` — send those lines back verbatim; the stack names the culprit.
+- [ ] Entry lists show package names briefly, then readable app labels (labels resolve off the main thread). Entries in the two lists keep showing the same enabled/disabled state across recomposition (stable keys).
+
+### Isolation off (default) = v0.7.14 behaviour
+- [ ] With **Auto-isolate** OFF and no "Exclude routes…" selections: routing is identical to v0.7.14. A profile saved by v0.7.14 loads unchanged (DB migration 7→8 only adds the empty `excludedRouteIds` column).
+- [ ] `decide` lines have **no** `skipped=` marker.
+
+### Isolation on
+- [ ] On a route page, **Exclude routes…** lists the other routes (not DIRECT/BLOCK); the counter shows the selected count and the names line under it.
+- [ ] With route W (higher priority) excluding route X, and an app/domain included by both W and X: the flow's `decide` line shows `skipped=route:X:excluded-by-route:W` and the flow goes to the next matching route (or DIRECT/default) — never to X from W's claim. Check the same for a domain (owned by both) and an app.
+- [ ] Edit route X (add a domain) **without touching W**: that domain is now also carved out of W (live reference, not a copy). Revert the edit and confirm W claims it again.
+- [ ] **Auto-isolate ON**: the same app/domain in two routes goes only to the higher route; a second test with routes swapped reverses the winner. Turn it OFF and confirm first-match-wins order is back.
+- [ ] Full-include leak: route A includes `leak.example` and also *excludes* it; route B is full-include. Flow to `leak.example` must end up DIRECT/default (not B), with `skipped=route:B:excluded-by-route:A` in the `decide` line.
+- [ ] Mutual exclusion: A excludes B, B excludes A; an item included by both matches neither (falls through), and A's page shows the cycle hint (`route_shared_cycle`). No hang — the app stays responsive.
+- [ ] A route page with items shared with another route shows the shared-items hint with the right count; a route with no shared items shows nothing.
+
+### Regression spot-checks
+- [ ] Screening/connection behaviour unchanged with isolation off: Claude/ChatGPT via proxy, WhatsApp media, large download (`txqFull=0`, no `reason=retransmit-limit`).
+- [ ] Export/import (if present) round-trips `excludedRouteIds` and the Auto-isolate setting; importing a v0.7.14 export into this build does not crash and leaves both off.
+
+Send back: any `ui-stall`/`screen-open` lines, the `decide … skipped=…` lines, and one screenshot of a route page showing the shared-items hint.

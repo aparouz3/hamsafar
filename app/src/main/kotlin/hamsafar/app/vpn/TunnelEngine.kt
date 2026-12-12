@@ -588,6 +588,8 @@ class TunnelEngine(
                     (explained.routeId?.let { " route=$it" } ?: "") +
                     (if (explained.globalExclusion) " global-exclusion" else "") +
                     " matched=${snapshot.router().matchedLabel(explained)}" +
+                    (if (explained.skippedLabels.isEmpty()) "" else
+                        " skipped=" + explained.skippedLabels.joinToString(",")) +
                     (if (explained.poisonedDestination) " poisoned-dest" else "")
             )
             if (key.dstIp == fakeDnsAddress) {
@@ -966,6 +968,8 @@ class TunnelEngine(
                     " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
                     " matched=$matched" +
+                    (if (explained.skippedLabels.isEmpty()) "" else
+                        " skipped=" + explained.skippedLabels.joinToString(",")) +
                     (if (explained.poisonedDestination) " poisoned-dest" else "")
             )
             when (val d = explained.decision) {
@@ -1015,7 +1019,9 @@ class TunnelEngine(
                     " uid=${flow.packageName ?: flow.uid}" +
                     " -> ${explained.decision}" +
                     (explained.routeId?.let { " route=$it" } ?: "") +
-                    " matched=$matched"
+                    " matched=$matched" +
+                    (if (explained.skippedLabels.isEmpty()) "" else
+                        " skipped=" + explained.skippedLabels.joinToString(","))
             )
             connect(flow, explained)
         }

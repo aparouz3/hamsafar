@@ -19,7 +19,7 @@ import hamsafar.domain.TunnelRoute
         RouteEntryEntity::class,
         GlobalExclusionEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class HamsafarDatabase : RoomDatabase() {
@@ -32,8 +32,21 @@ abstract class HamsafarDatabase : RoomDatabase() {
 
         fun build(context: Context): HamsafarDatabase =
             Room.databaseBuilder(context.applicationContext, HamsafarDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
+
+        /**
+         * v8 adds route isolation: newline-joined ids of routes a route must
+         * not claim (live references, not copies). Default '' = off, so a
+         * v0.7.14 profile loads with identical routing.
+         */
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `routes` ADD COLUMN `excludedRouteIds` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
 
         /**
          * v7 adds the optional provider app to proxies: the package whose own

@@ -123,6 +123,12 @@
     <string name="route_add_exclude">افزودن استثنا</string>
     <string name="route_include_empty">خالی است. ترافیک فقط وقتی از این مسیر می‌رود که یک قاعدهٔ ارسال مطابقت کند.</string>
     <string name="route_exclude_empty">استثنایی نیست.</string>
+    <string name="route_exclude_routes">حذف روت‌ها…</string>
+    <string name="route_exclude_routes_hint">هر چیزی که این روت‌ها شاملش باشند، این روت ادعا نمی‌کند. پیوند زنده، نه کپی.</string>
+    <string name="route_exclude_routes_count">%1$d انتخاب‌شده</string>
+    <string name="route_exclude_routes_empty">روت دیگری برای حذف نیست.</string>
+    <string name="route_shared_hint">%1$d اپ یا آدرس هم در روت دیگری هست — اولین روت منطبق برنده است. با «حذف روت‌ها…» یا جداسازی خودکار جدا کنید.</string>
+    <string name="route_shared_cycle">موارد مشترک: %1$d. %2$d جفت حذف متقابل: موارد مشترک به هیچ‌کدام نمی‌رسد — روت‌های حذف‌شده را بررسی کنید.</string>
     <string name="route_builtin_direct">مستقیم (توکار)</string>
     <string name="route_full_include">شامل همه</string>
     <string name="route_full_include_hint">هر اتصالی را که هیچ route دیگری نمی‌گیرد برمی‌دارد. entryهای include خودش نادیده گرفته می‌شوند؛ excludeها هنوز اعمال می‌شوند.</string>
@@ -160,6 +166,7 @@
     <string name="global_lan_locked">بازهٔ عبور توکار</string>
     <string name="global_help">ترافیک مطابق مستقیم می‌رود و به هیچ پروکسی نمی‌رسد.</string>
     <string name="settings_lan_bypass">عبور از شبکهٔ محلی / بازه‌های خصوصی</string>
+    <string name="settings_auto_isolate">جداسازی خودکار روت‌ها (هیچ اپ یا آدرسی در دو روت نباشد)</string>
     <string name="reconnect_title">اتصال مجدد لازم است</string>
     <string name="reconnect_text">استثنای اپ‌ها هنگام شروع تونل اعمال می‌شود. برای اعمال، دوباره وصل شوید.</string>
     <string name="action_reconnect">اتصال مجدد</string>

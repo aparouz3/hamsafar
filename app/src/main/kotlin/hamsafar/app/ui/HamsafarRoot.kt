@@ -49,12 +49,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -112,6 +114,32 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
     val context = LocalContext.current
     val reconnect: () -> Unit = { restartTunnelIfRunning(context) }
 
+    // v0.7.15 watchdog hooks: name + first-frame time per screen, so a
+    // freeze carries the screen and its open time in the log.
+    fun screenName(s: Screen): String = when (s) {
+        Screen.Home -> "home"
+        Screen.Routes -> "routes"
+        Screen.Proxies -> "proxies"
+        Screen.Global -> "globals"
+        Screen.Settings -> "settings"
+        Screen.Overview -> "overview"
+        Screen.Permissions -> "permissions"
+        is Screen.ProxyEdit -> "proxy-edit"
+        is Screen.RouteDetail -> "route"
+    }
+    var navAtMs by remember { mutableStateOf(SystemClock.uptimeMillis()) }
+    val nav: (Screen) -> Unit = { next ->
+        navAtMs = SystemClock.uptimeMillis()
+        screen = next
+    }
+    LaunchedEffect(screen) {
+        val name = screenName(screen)
+        UiWatchdog.setScreen(name)
+        withFrameNanos {
+            UiWatchdog.screenOpened(name, navAtMs)
+        }
+    }
+
     // Back button: one press steps back one screen. On Home, two presses
     // within 2 s exit the app; the first press only warns.
     val exitHint = stringResource(R.string.exit_confirm)
@@ -119,7 +147,7 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
     BackHandler {
         val parent = parentOf(screen)
         if (parent != null) {
-            screen = parent
+            nav(parent)
         } else {
             val now = SystemClock.uptimeMillis()
             if (now - lastBackPressMs < 2000L) {
@@ -133,50 +161,50 @@ fun HamsafarRoot(onToggleVpn: () -> Unit) {
 
     when (val s = screen) {
         Screen.Home -> HomeScreen(
-            onRoutes = { screen = Screen.Routes },
-            onProxies = { screen = Screen.Proxies },
-            onGlobal = { screen = Screen.Global },
-            onSettings = { screen = Screen.Settings },
+            onRoutes = { nav(Screen.Routes) },
+            onProxies = { nav(Screen.Proxies) },
+            onGlobal = { nav(Screen.Global) },
+            onSettings = { nav(Screen.Settings) },
             onToggleVpn = onToggleVpn
         )
 
         Screen.Routes -> RoutesScreen(
-            onBack = { screen = Screen.Home },
-            onEditRoute = { screen = Screen.RouteDetail(it) },
-            onOpenProxies = { screen = Screen.Proxies },
-            onOpenOverview = { screen = Screen.Overview }
+            onBack = { nav(Screen.Home) },
+            onEditRoute = { nav(Screen.RouteDetail(it)) },
+            onOpenProxies = { nav(Screen.Proxies) },
+            onOpenOverview = { nav(Screen.Overview) }
         )
 
         is Screen.RouteDetail -> RouteDetailScreen(
             routeId = s.routeId,
-            onBack = { screen = Screen.Routes },
-            onEditProxy = { screen = Screen.ProxyEdit(it) }
+            onBack = { nav(Screen.Routes) },
+            onEditProxy = { nav(Screen.ProxyEdit(it)) }
         )
 
         Screen.Proxies -> ProxiesScreen(
-            onBack = { screen = Screen.Home },
-            onEditProxy = { screen = Screen.ProxyEdit(it) },
-            onOpenRoutes = { screen = Screen.Routes }
+            onBack = { nav(Screen.Home) },
+            onEditProxy = { nav(Screen.ProxyEdit(it)) },
+            onOpenRoutes = { nav(Screen.Routes) }
         )
 
         is Screen.ProxyEdit -> ProxyEditScreen(
             initial = s.profile,
-            onBack = { screen = Screen.Proxies }
+            onBack = { nav(Screen.Proxies) }
         )
 
         Screen.Global -> GlobalExclusionsScreen(
-            onBack = { screen = Screen.Home },
+            onBack = { nav(Screen.Home) },
             onReconnect = reconnect
         )
 
-        Screen.Overview -> OverviewScreen(onBack = { screen = Screen.Settings })
+        Screen.Overview -> OverviewScreen(onBack = { nav(Screen.Settings) })
 
         Screen.Settings -> SettingsScreen(
-            onBack = { screen = Screen.Home },
-            onOverview = { screen = Screen.Overview },
-            onPermissions = { screen = Screen.Permissions }
+            onBack = { nav(Screen.Home) },
+            onOverview = { nav(Screen.Overview) },
+            onPermissions = { nav(Screen.Permissions) }
         )
-        Screen.Permissions -> PermissionsScreen(onBack = { screen = Screen.Settings })
+        Screen.Permissions -> PermissionsScreen(onBack = { nav(Screen.Settings) })
     }
 }
 
@@ -304,7 +332,17 @@ private fun ProxyEditScreen(initial: ProxyProfile?, onBack: () -> Unit) {
     var showPicker by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val appName = remember(providerApp) { providerApp?.let { appNameResolver(context)(it) } }
+    // v0.7.15 freeze fix: single getApplicationInfo lookup, never the
+    // full installed-apps walk; still off composition.
+    var appName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(context, providerApp) {
+        appName = providerApp?.let { pkg ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }
+                    .getOrNull()
+            }
+        }
+    }
     val loopWarning = providerApp == null && (host.trim() == "127.0.0.1" || host.trim().equals("localhost", true))
     val errNameRequired = stringResource(R.string.error_name_required)
     val errHostRequired = stringResource(R.string.error_host_required)
@@ -534,6 +572,13 @@ private fun SettingsScreen(
                 checked = settings.lanBypass,
                 onChange = { v ->
                     scope.launch { container.settings.update { it.copy(lanBypass = v) } }
+                }
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_auto_isolate),
+                checked = settings.autoIsolate,
+                onChange = { v ->
+                    scope.launch { container.settings.update { it.copy(autoIsolate = v) } }
                 }
             )
             SwitchRow(

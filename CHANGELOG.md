@@ -3,6 +3,43 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.15] — 2026-12-12
+
+### Added — route isolation (no app or address in two routes)
+Routes were independent lists, so the same app/domain/target could sit in two
+routes and evaluation order silently picked the winner. Two opt-in mechanisms
+(both default OFF; a v0.7.14 profile loads unchanged):
+- Per-route **Exclude routes…**: a route stops claiming anything the listed
+  routes include. Live references (ids only), never copies — edit route B and
+  route A's behaviour follows. Every skip prints `skipped=route:<name>:excluded-by-route:<owner>` in the `decide` line.
+- **Auto-isolate** setting: a route excludes the includes of every route above
+  it. Closes the full-include leak (an item carved out of route A by its own
+  exclude no longer falls into a lower full-include route).
+- The route detail screen names shared items (`route_shared_hint`) and mutual
+  exclusions (`route_shared_cycle`: items in both reach neither).
+
+### Fixed — Routes and Global exclusions pages froze on open
+Root cause, in code: `appNameResolver(context)` ran a full
+`getInstalledApplications` + per-package label walk inside composition on the
+main thread (RoutesScreen ×2, GlobalExclusionsScreen ×2, HamsafarRoot).
+0.7.11/0.7.12 had moved repository flows and router compilation off the main
+thread but missed this call site.
+- `appNameResolver` is now suspend: builds once on `Dispatchers.IO`, caches in
+  an `AtomicReference`; call sites resolve from `LaunchedEffect` (package names
+  until labels land). The proxy editor's provider label is one
+  `getApplicationInfo` lookup instead of the whole-device walk.
+- Entry rows keep stable `key(entry.id)` wrappers.
+- New `UiWatchdog`: logs `ui-stall ms=<n> screen=<name> stack=<top frames>`
+  when the UI thread misses a 250 ms token acknowledgement for 500 ms, and
+  `screen-open name=<name> ms=<n>` after each screen's first frame — so the
+  next freeze describes itself instead of being guessed at.
+
+### Tests
+- `RouteIsolationTest` (domain, pure JVM): off-by-default compatibility,
+  explicit exclusion + skip labels, live-reference edits, full-include
+  interplay, auto-isolate hole-leak stop, mutual-exclusion cycle termination,
+  overlap reporting (app/domain/target), missing/disabled/pseudo-route guards.
+
 ## [0.7.14] — 2026-12-12
 
 ### Fixed — load no longer breaks flows (E1)

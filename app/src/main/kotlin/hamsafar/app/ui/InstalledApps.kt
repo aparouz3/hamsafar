@@ -11,6 +11,10 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Package name -> label map; null until first background build. */
+private val appNameCache =
+    java.util.concurrent.atomic.AtomicReference<Map<String, String>?>(null)
+
 /**
  * One installed application, ready to render.
  *
@@ -100,15 +104,36 @@ private suspend fun loadRaw(context: Context, includeSystem: Boolean): Pair<List
  * packageName -> display name, using a single PackageManager pass. Uninstalled
  * apps keep their package name so a stale pick stays identifiable and editable.
  */
-fun appNameResolver(context: Context): (String) -> String {
-    val names = HashMap<String, String>()
-    runCatching { context.packageManager.getInstalledApplications(0) }
-        .getOrDefault(emptyList())
-        .forEach { info ->
-            val label = runCatching { context.packageManager.getApplicationLabel(info).toString() }
-                .getOrNull()?.takeIf { it.isNotBlank() }
-            if (label != null && label != info.packageName) names[info.packageName] = label
-        }
+/** Clears the display-name cache; call on package add/remove broadcasts. */
+fun invalidateAppNameCache() {
+    appNameCache.set(null)
+}
+
+/**
+ * Display names for package names, built ONCE on the IO dispatcher.
+ *
+ * v0.7.15 freeze fix: this used to be a plain function called inside
+ * `remember(context) { appNameResolver(context) }` in composition, i.e. on
+ * the main thread, walking `getInstalledApplications(0)` and calling
+ * `getApplicationLabel` for every package — the route page and the Global
+ * exclusions page froze while it ran. Callers now resolve it from a
+ * LaunchedEffect and keep the lambda in state.
+ */
+suspend fun appNameResolver(context: Context): (String) -> String {
+    val cached = appNameCache.get()
+    if (cached != null) return { pkg -> cached[pkg] ?: pkg }
+    val names = withContext(Dispatchers.IO) {
+        val map = HashMap<String, String>()
+        runCatching { context.packageManager.getInstalledApplications(0) }
+            .getOrDefault(emptyList())
+            .forEach { info ->
+                val label = runCatching { context.packageManager.getApplicationLabel(info).toString() }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
+                if (label != null && label != info.packageName) map[info.packageName] = label
+            }
+        appNameCache.set(map)
+        map
+    }
     return { pkg -> names[pkg] ?: pkg }
 }
 

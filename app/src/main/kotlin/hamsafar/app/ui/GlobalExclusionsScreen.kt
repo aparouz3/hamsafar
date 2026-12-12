@@ -24,6 +24,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,11 @@ fun GlobalExclusionsScreen(onBack: () -> Unit, onReconnect: () -> Unit) {
     var editorOpen by remember { mutableStateOf(false) }
     var reconnectPrompt by remember { mutableStateOf(false) }
     val res = context.resources
-    val appName = remember(context) { appNameResolver(context) }
+    // v0.7.15 freeze fix: resolution is a PackageManager-wide pass, so it
+    // runs off the main thread (see InstalledApps.appNameResolver). Until
+    // the map arrives, entries show package names (identity, not label).
+    var appName by remember { mutableStateOf<(String) -> String>({ it }) }
+    LaunchedEffect(context) { appName = appNameResolver(context) }
     val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
 
     fun save(list: List<RouteEntry>) {
@@ -88,6 +93,7 @@ fun GlobalExclusionsScreen(onBack: () -> Unit, onReconnect: () -> Unit) {
                 Text(stringResource(R.string.global_empty), style = MaterialTheme.typography.bodySmall)
             } else {
                 entries.forEach { entry ->
+                    androidx.compose.runtime.key(entry.id) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(UiFormat.entrySummary(entry, appName, moreLabel = more))
@@ -112,6 +118,7 @@ fun GlobalExclusionsScreen(onBack: () -> Unit, onReconnect: () -> Unit) {
                         }
                     }
                     HorizontalDivider()
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -186,7 +193,11 @@ fun OverviewScreen(onBack: () -> Unit) {
     val proxies by container.proxies.observe().collectAsState(initial = emptyList())
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     val res = context.resources
-    val appName = remember(context) { appNameResolver(context) }
+    // v0.7.15 freeze fix: resolution is a PackageManager-wide pass, so it
+    // runs off the main thread (see InstalledApps.appNameResolver). Until
+    // the map arrives, entries show package names (identity, not label).
+    var appName by remember { mutableStateOf<(String) -> String>({ it }) }
+    LaunchedEffect(context) { appName = appNameResolver(context) }
     val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
 
     val lanBypass = settings.lanBypass

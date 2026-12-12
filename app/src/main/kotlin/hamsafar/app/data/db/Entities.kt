@@ -41,7 +41,14 @@ data class RouteEntity(
     val fullInclude: Boolean = false,
 
     /** Optional fallback target tried when [target] is unreachable or gone. */
-    val fallbackTarget: String = ""
+    val fallbackTarget: String = "",
+
+    /**
+     * v0.7.15 route isolation: newline-joined ids of routes this one must not
+     * claim. Live references (evaluated from the other routes' includes),
+     * never a copy of their rules. Empty = isolation off for this route.
+     */
+    val excludedRouteIds: String = ""
 )
 
 /** One include/exclude entry belonging to a route. [listType] is INCLUDE or EXCLUDE. */

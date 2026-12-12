@@ -82,7 +82,16 @@ data class TunnelRoute(
      * deleted: another proxy id, or [RouteIds.DIRECT] / [RouteIds.BLOCK].
      * Empty means no fallback (the kill-switch/default rules apply).
      */
-    val fallbackTarget: String = ""
+    val fallbackTarget: String = "",
+
+    /**
+     * Route isolation (v0.7.15): ids of other routes whose include rules this
+     * route must NOT claim. A connection matching any of those routes'
+     * includes is skipped by this route, so the same address/app never lives
+     * in two routes at once. Live references: editing the excluded route's
+     * includes changes this route's behaviour with no copy stored here.
+     */
+    val excludedRouteIds: Set<String> = emptySet()
 ) {
     val isPseudo: Boolean get() = kind != RouteKind.PROXY
 

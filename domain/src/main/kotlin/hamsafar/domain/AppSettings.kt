@@ -34,6 +34,13 @@ data class AppSettings(
     val dnsMode: DnsMode = DnsMode.FAKE_IP,
     /** Bypass LAN/private ranges; the ranges are generated, not stored. */
     val lanBypass: Boolean = true,
+    /**
+     * Auto-isolate (v0.7.15): when on, every route implicitly excludes the
+     * include rules of every route above it in list (priority) order, so a
+     * connection can never match two routes. Off by default: a profile
+     * saved by v0.7.14 loads with identical routing semantics.
+     */
+    val autoIsolate: Boolean = false,
     /** Ping every proxy when the list opens; off by default (noisy traffic). */
     val autoPingOnList: Boolean = false,
     val sortByLatency: Boolean = false,

@@ -123,6 +123,12 @@
     <string name="route_add_exclude">Add exclude</string>
     <string name="route_include_empty">Nothing here yet. Traffic only uses this route when an include matches.</string>
     <string name="route_exclude_empty">No exclusions.</string>
+    <string name="route_exclude_routes">Exclude routes…</string>
+    <string name="route_exclude_routes_hint">Anything these routes include is not claimed by this route. Live links, not copies.</string>
+    <string name="route_exclude_routes_count">%1$d selected</string>
+    <string name="route_exclude_routes_empty">No other routes to exclude yet.</string>
+    <string name="route_shared_hint">%1$d app(s) or address(es) are also included by another route — first matching route wins. Use “Exclude routes…” or Auto-isolate to separate them.</string>
+    <string name="route_shared_cycle">Shared items: %1$d. %2$d mutual-exclusion pair(s): items in both routes reach neither — check the excluded routes.</string>
     <string name="route_builtin_direct">DIRECT (built-in)</string>
     <string name="route_full_include">Full include</string>
     <string name="route_full_include_hint">Takes every connection no other route matches. Its own include entries are ignored; excludes still apply.</string>
@@ -162,6 +168,7 @@
     <string name="global_lan_locked">Built-in bypass range</string>
     <string name="global_help">Matching traffic goes DIRECT and never reaches a proxy.</string>
     <string name="settings_lan_bypass">Bypass LAN / private ranges</string>
+    <string name="settings_auto_isolate">Auto-isolate routes (no app or address in two routes)</string>
     <string name="reconnect_title">Reconnect needed</string>
     <string name="reconnect_text">App exclusions are applied when the tunnel starts. Reconnect now to apply them.</string>
     <string name="action_reconnect">Reconnect</string>

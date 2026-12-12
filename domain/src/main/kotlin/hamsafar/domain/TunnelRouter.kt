@@ -72,8 +72,28 @@ data class RouteExplanation(
     val matchedEntryId: String? = null,
     val globalExclusion: Boolean = false,
     /** Destination was a suspected sinkhole; only app/domain rules applied. */
-    val poisonedDestination: Boolean = false
+    val poisonedDestination: Boolean = false,
+    /**
+     * v0.7.15 isolation: routes that matched this flow but were skipped
+     * because their includes are carved out by another route they exclude.
+     * Each label is "route:<skipped>:excluded-by-route:<owner>", logged by
+     * the engine as `skipped=...`.
+     */
+    val skippedLabels: List<String> = emptyList()
 )
+
+/** One item that lives in the include rules of two routes (or route + global). */
+data class Overlap(
+    val kind: OverlapKind,
+    val value: String,
+    val routeIds: List<String>,
+    val globalExclusion: Boolean
+)
+
+enum class OverlapKind { APP, DOMAIN, TARGET }
+
+/** A pair of routes that exclude each other; items in both match neither. */
+data class ExclusionCycle(val routeA: String, val routeB: String)
 
 enum class OverviewScope { GLOBAL, INCLUDE, EXCLUDE, FULL, DEFAULT }
 
@@ -91,6 +111,12 @@ data class OverviewRow(
  *  b. a route matches iff an include matches AND no exclude matches
  *  c. excluded matches skip the route and evaluation continues
  *  d. exclude beats include inside the same route
+ *  d2. route isolation (v0.7.15): a route also skips a flow when the flow
+ *     matches the include rules of any route it excludes (live reference,
+ *     "excluded-by-route" in the log). fullInclude routes are carved out the
+ *     same way, so everything an excluded route includes leaves the
+ *     full-include route too. With autoIsolate on, every route implicitly
+ *     excludes all routes above it (priority = list order).
  *  e. fullInclude routes are evaluated last, wherever they sit in the list:
  *     they claim every flow no specific route claimed (each route excludes
  *     the entries of all other routes from itself), minus their own excludes
@@ -102,7 +128,9 @@ class TunnelRouter(
     private val defaultAction: RouteDecision = RouteDecision.Direct,
     private val isSinkhole: (String) -> Boolean = { false },
     /** The tunnel's own addresses (TUN + fake DNS); never routed. */
-    private val ownAddresses: Set<String> = emptySet()
+    private val ownAddresses: Set<String> = emptySet(),
+    /** Implicit exclusion of every higher-priority route. See class doc d2. */
+    private val autoIsolate: Boolean = false
 ) {
 
     private class CompiledRoute(
@@ -121,6 +149,37 @@ class TunnelRouter(
     }
     private val specificRoutes: List<CompiledRoute> = compiled.filter { !it.route.fullInclude }
     private val fullIncludeRoutes: List<CompiledRoute> = compiled.filter { it.route.fullInclude }
+
+    /**
+     * v0.7.15 isolation. Priority order = evaluation order: specific routes in
+     * list order, then full-include routes. Per route, the include entries of
+     * the routes it excludes, each paired with its owner id for the log label.
+     * Only enabled routes exist in [compiled], so an id pointing at a
+     * disabled/deleted route carves nothing: isolation follows the live
+     * reference, never a copied list.
+     */
+    private val priorityOrder: List<CompiledRoute> = specificRoutes + fullIncludeRoutes
+    private val byRouteId: Map<String, CompiledRoute> = compiled.associateBy { it.route.id }
+
+    private val excludedIncludes: Map<String, List<Pair<String, CompiledRouteEntry>>> =
+        priorityOrder.associate { c ->
+            val above = if (autoIsolate) {
+                priorityOrder.takeWhile { it !== c }.map { it.route.id }.toSet()
+            } else {
+                emptySet()
+            }
+            val ids = (c.route.excludedRouteIds + above) - c.route.id
+            c.route.id to ids.mapNotNull { id -> byRouteId[id] }
+                .flatMap { owner -> owner.includes.map { owner.route.id to it } }
+        }
+
+    /** "route:<skipped>:excluded-by-route:<owner>", the engine's log label. */
+    private fun skipLabel(c: CompiledRoute, ownerId: String): String {
+        val skippedName = c.route.name.ifBlank { c.route.id }
+        val owner = byRouteId[ownerId]?.route
+        val ownerName = owner?.name?.ifBlank { ownerId } ?: ownerId
+        return "route:$skippedName:excluded-by-route:$ownerName"
+    }
 
     fun route(flow: FlowInfo): RouteDecision = explain(flow).decision
 
@@ -208,6 +267,7 @@ class TunnelRouter(
         // domain rules may decide them, and they are dialed by name.
         val poisoned = isSinkhole(flow.dstIp)
         fun hit(e: CompiledRouteEntry) = e.matches(flow, poisoned)
+        val skipped = ArrayList<String>()
 
         globals.firstOrNull { hit(it) }?.let { g ->
             return RouteExplanation(
@@ -220,24 +280,45 @@ class TunnelRouter(
         for (c in specificRoutes) {
             val include = c.includes.firstOrNull { hit(it) } ?: continue
             if (c.excludes.any { hit(it) }) continue
+            // Isolation: another route this one excludes owns this flow, so
+            // this route must not claim it. Live: that route's include list is
+            // read from the same compiled data, nothing is copied.
+            val owner = excludedIncludes[c.route.id]?.firstOrNull { (_, e) -> hit(e) }?.first
+            if (owner != null) {
+                skipped += skipLabel(c, owner)
+                continue
+            }
             return RouteExplanation(
                 decision = decisionFor(c.route),
                 routeId = c.route.id,
                 matchedEntryId = include.entry.id,
-                poisonedDestination = poisoned
+                poisonedDestination = poisoned,
+                skippedLabels = skipped.toList()
             )
         }
         for (c in fullIncludeRoutes) {
             // Everything is included unless another route claimed it (pass
             // above found nothing) or this route's own excludes carve it out.
             if (c.excludes.any { hit(it) }) continue
+            // Full-include interplay: excluding B carves everything B
+            // includes out of this route too (same mechanism as above).
+            val owner = excludedIncludes[c.route.id]?.firstOrNull { (_, e) -> hit(e) }?.first
+            if (owner != null) {
+                skipped += skipLabel(c, owner)
+                continue
+            }
             return RouteExplanation(
                 decision = decisionFor(c.route),
                 routeId = c.route.id,
-                poisonedDestination = poisoned
+                poisonedDestination = poisoned,
+                skippedLabels = skipped.toList()
             )
         }
-        return RouteExplanation(defaultAction, poisonedDestination = poisoned)
+        return RouteExplanation(
+            defaultAction,
+            poisonedDestination = poisoned,
+            skippedLabels = skipped.toList()
+        )
     }
 
     private fun decisionFor(route: TunnelRoute): RouteDecision = when (route.kind) {
@@ -286,6 +367,71 @@ class TunnelRouter(
     fun disallowedPackages(): Set<String> =
         globals.asSequence().filter { it.entry.isAppOnly }
             .flatMap { it.entry.apps.asSequence() }.toSet()
+
+    /**
+     * v0.7.15: pairs of routes excluding each other. Evaluation never
+     * recurses (the excluded route's *includes* are checked directly), so a
+     * cycle terminates; items present in both routes are claimed by neither
+     * and fall to the next match or the default action. The UI shows this.
+     */
+    fun exclusionCycles(): List<ExclusionCycle> {
+        val out = ArrayList<ExclusionCycle>()
+        val seen = HashSet<String>()
+        for (c in priorityOrder) {
+            for (otherId in c.route.excludedRouteIds) {
+                if (otherId == c.route.id) continue
+                val other = byRouteId[otherId] ?: continue
+                if (c.route.id !in other.route.excludedRouteIds) continue
+                val key = listOf(c.route.id, otherId).sorted().joinToString("|")
+                if (seen.add(key)) out += ExclusionCycle(c.route.id, otherId)
+            }
+        }
+        return out
+    }
+
+    /**
+     * v0.7.15: every domain pattern / IP target / app that appears in the
+     * include rules of two or more routes, plus items that also appear in
+     * the global exclusions. Values are normalized (domains lowercased) so
+     * the same item in different cases counts once.
+     */
+    fun overlaps(): List<Overlap> {
+        val apps = LinkedHashMap<String, MutableSet<String>>()
+        val domains = LinkedHashMap<String, MutableSet<String>>()
+        val targets = LinkedHashMap<String, MutableSet<String>>()
+        for (c in compiled) {
+            for (e in c.includes) {
+                for (a in e.entry.apps) apps.getOrPut(a.trim()) { LinkedHashSet() } += c.route.id
+                for (d in e.entry.domains) {
+                    val n = DomainMatcher.normalize(d)
+                    if (n.isNotEmpty()) domains.getOrPut(n) { LinkedHashSet() } += c.route.id
+                }
+                for (t in e.entry.targets) {
+                    val n = t.trim()
+                    if (n.isNotEmpty()) targets.getOrPut(n) { LinkedHashSet() } += c.route.id
+                }
+            }
+        }
+        val gApps = globals.flatMap { it.entry.apps }.toSet()
+        val gDomains = globals.flatMap { it.entry.domains }
+            .map { DomainMatcher.normalize(it) }.toSet()
+        val gTargets = globals.flatMap { it.entry.targets }.map { it.trim() }.toSet()
+        val out = ArrayList<Overlap>()
+        for ((v, ids) in apps) {
+            if (ids.size >= 2 || v in gApps) out += Overlap(OverlapKind.APP, v, ids.toList(), v in gApps)
+        }
+        for ((v, ids) in domains) {
+            if (ids.size >= 2 || v in gDomains) {
+                out += Overlap(OverlapKind.DOMAIN, v, ids.toList(), v in gDomains)
+            }
+        }
+        for ((v, ids) in targets) {
+            if (ids.size >= 2 || v in gTargets) {
+                out += Overlap(OverlapKind.TARGET, v, ids.toList(), v in gTargets)
+            }
+        }
+        return out.sortedWith(compareBy({ it.kind.name }, { it.value }))
+    }
 
     /** Human label for the `matched=` log field: real route/entry or default. */
     fun matchedLabel(e: RouteExplanation): String = when {

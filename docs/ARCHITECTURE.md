@@ -350,7 +350,70 @@ refuses to route that app's flows to its own proxy (`loop-suspect` → DIRECT). 
 The earlier claim "the proxy is dead because Android allows only one VpnService" is wrong for a
 proxy-only client (it never uses VpnService); it was removed from the docs.
 
-## 10. Flow control, window scaling and load behaviour (v0.7.14)
+## 10. Route isolation (v0.7.15)
+
+Routes are independent lists; nothing stopped the same app, domain or target
+from being included by two routes, so evaluation order silently decided who
+got the traffic. v0.7.15 adds two opt-in mechanisms; both default OFF, so a
+v0.7.14 profile loads unchanged and routing semantics are identical until the
+user turns one on.
+
+**Per-route exclusion.** Each route carries `excludedRouteIds` — ids of other
+routes whose *include* entries this route must not claim. The reference is
+live: entries are read from the excluded route at evaluation time, never
+copied, so editing route B changes what route A excludes. When the top
+matching route would claim a flow but the flow matches an include of a route
+it excludes, the claim is skipped and evaluation continues at the next route.
+Every skip is reported as `skippedLabels` (`route:<skipped>:excluded-by-route:<owner>`)
+in `RouteExplanation` and printed in the engine's `decide` line as `skipped=…`.
+Exclusions are checked against includes only — a route's exclude entries never
+carve anything out of another route. DIRECT/BLOCK pseudo-routes cannot be
+selected and disabled routes are not compiled, so they carve nothing.
+
+**Global auto-isolate.** `AppSettings.autoIsolate` (default false, DataStore
+`auto_isolate`) turns route order into an implicit exclusion set: a route
+excludes the includes of every route above it. This matches "first matching
+route wins, and only that route" without hand-picking pairs, and it closes the
+full-include leak: an item in route A's includes is no longer also claimed by
+a lower full-include route, even when A's own exclude entry carved it out of A.
+
+**Cycles and overlaps.** Mutual exclusion (A excludes B and B excludes A) is
+legal and terminates: items included by both match neither route and fall
+through; `TunnelRouter.exclusionCycles()` reports the pairs. `overlaps()`
+reports every app/domain/target included by ≥2 routes (or included by a route
+and globally excluded) and drives the shared-items hint on the route detail
+screen. Neither changes routing; they only name the ambiguity.
+
+**Persistence.** `routes.excludedRouteIds TEXT NOT NULL DEFAULT ''` (DB v8,
+newline-joined ids, same convention as `apps`); `MIGRATION_7_8` adds the
+column with default `''` = off. Room entity + mappers updated both ways.
+
+## 11. UI freeze (v0.7.15)
+
+Root cause found in code, not guessed: `appNameResolver(context)` walked
+`packageManager.getInstalledApplications(0)` and called `getApplicationLabel`
+per package, and it was invoked inside `remember(context) { appNameResolver(context) }`
+in composition — on the main thread — in `RoutesScreen` (twice),
+`GlobalExclusionsScreen` (twice) and `HamsafarRoot`. Opening a route page or
+the Global exclusions page therefore ran a full PackageManager pass on the
+UI thread before the first frame. (0.7.11/0.7.12 moved repository flows and
+router compilation off the main thread; this call site was missed.)
+
+Fix: `appNameResolver` is now `suspend`, builds the map once on
+`Dispatchers.IO` and caches it in an `AtomicReference`; call sites hold the
+lambda in state seeded with the identity function and resolve it from
+`LaunchedEffect` (package names show until labels arrive). The single-package
+provider label in the proxy editor uses one `getApplicationInfo` call off the
+main thread instead of the whole-device walk. Entry lists keep stable
+`key(entry.id)` wrappers so toggles do not re-key rows by position.
+
+Observability: `UiWatchdog` (started in `HamsafarApp.onCreate`) posts a token
+to the main handler every 250 ms and waits 500 ms for its acknowledgement; a
+miss logs `ui-stall ms=<n> screen=<name> stack=<top frames>`. Navigation logs
+`screen-open name=<name> ms=<n>` after the first frame (via `withFrameNanos`
+in `HamsafarRoot`). Any future freeze is self-describing in the log.
+
+## 12. Flow control, window scaling and load behaviour (v0.7.14)
 
 Load used to break flows: a large download filled the TUN write queue, packets were dropped,
 and the relay then killed the flow with `retransmit-limit` (E1 in the v0.7.13 log).

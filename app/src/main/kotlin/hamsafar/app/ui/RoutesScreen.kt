@@ -380,8 +380,26 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
             defaultAction = defaultAction
         ).shadowedIncludeIds()
     }
+    // v0.7.15: shared apps/domains with other routes, computed once per data
+    // change (same remember keys as `shadowed`), shown as a hint under the
+    // exclusion picker. Purely informational — routing is not affected.
+    val overlapsOfRoute = remember(routes, globals, lanBypass, defaultAction) {
+        TunnelRouter(
+            routes = routes,
+            globalExclusions = globals + if (lanBypass) LanBypass.entries() else emptyList(),
+            defaultAction = defaultAction
+        ).overlaps().filter { routeId in it.routeIds }
+    }
+    val cycleCount = remember(routes) {
+        TunnelRouter(
+            routes = routes,
+            globalExclusions = emptyList(),
+            defaultAction = defaultAction
+        ).exclusionCycles().count { it.routeA == routeId || it.routeB == routeId }
+    }
 
     var editing by remember { mutableStateOf<Pair<Boolean, RouteEntry?>?>(null) } // (isExclude, entry)
+    var showExcludeRoutes by remember { mutableStateOf(false) }
     var nameText by remember(routeId) { mutableStateOf<String?>(null) }
     var targetExpanded by remember { mutableStateOf(false) }
     var fallbackExpanded by remember { mutableStateOf(false) }
@@ -488,6 +506,64 @@ fun RouteDetailScreen(routeId: String, onBack: () -> Unit, onEditProxy: (ProxyPr
                             container.routes.upsert(route.copy(fullInclude = on))
                         }
                     }
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            // Route isolation (v0.7.15): live references to other routes,
+            // never copies of their rules. Built-in DIRECT/BLOCK pseudo-
+            // routes are not selectable.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.route_exclude_routes),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        stringResource(R.string.route_exclude_routes_hint),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                OutlinedButton(onClick = { showExcludeRoutes = true }) {
+                    Text(stringResource(R.string.route_exclude_routes_count, route.excludedRouteIds.size))
+                }
+            }
+            if (route.excludedRouteIds.isNotEmpty()) {
+                val names = routes
+                    .filter { it.id in route.excludedRouteIds }
+                    .map { it.name.ifBlank { it.id } }
+                if (names.isNotEmpty()) {
+                    Text(
+                        names.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (showExcludeRoutes) {
+                RouteExclusionPickerDialog(
+                    route = route,
+                    routes = routes,
+                    onDismiss = { showExcludeRoutes = false },
+                    onConfirm = { selected ->
+                        showExcludeRoutes = false
+                        scope.launch {
+                            container.routes.upsert(route.copy(excludedRouteIds = selected))
+                        }
+                    }
+                )
+            }
+            if (overlapsOfRoute.isNotEmpty() || cycleCount > 0) {
+                Spacer(Modifier.height(4.dp))
+                val shared = overlapsOfRoute.size
+                Text(
+                    stringResource(
+                        if (cycleCount > 0) R.string.route_shared_cycle
+                        else R.string.route_shared_hint,
+                        shared, cycleCount
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
                 )
             }
 
@@ -692,11 +768,17 @@ private fun EntrySection(
     if (entries.isEmpty()) {
         Text(empty, style = MaterialTheme.typography.bodySmall)
     } else {
+        // v0.7.15 freeze fix: label resolution runs off the main thread;
+        // until it lands, entries show package names (identity, not label).
         val res = LocalContext.current.resources
         val context = LocalContext.current
-        val appName = remember(context) { appNameResolver(context) }
+        var appName by remember { mutableStateOf<(String) -> String>({ it }) }
+        LaunchedEffect(context) { appName = appNameResolver(context) }
         val more = remember(res) { { head: String, n: Int -> res.getString(R.string.route_apps_more, head, n) } }
         entries.forEach { entry ->
+            // Stable key per entry (v0.7.15): toggles during recomposition
+            // reuse the same node instead of re-keying by position.
+            androidx.compose.runtime.key(entry.id) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -723,6 +805,7 @@ private fun EntrySection(
                 }
             }
             HorizontalDivider()
+            }
         }
     }
 }
@@ -748,7 +831,8 @@ fun EntryEditorDialog(
     var errors by remember { mutableStateOf(emptyList<String>()) }
 
     val context = LocalContext.current
-    val appName = remember(context) { appNameResolver(context) }
+    var appName by remember { mutableStateOf<(String) -> String>({ it }) }
+    LaunchedEffect(context) { appName = appNameResolver(context) }
     val errDomain = stringResource(R.string.entry_invalid_domain)
     val errTarget = stringResource(R.string.entry_invalid_target)
     val errPort = stringResource(R.string.entry_invalid_port)
@@ -870,3 +954,68 @@ fun EntryEditorDialog(
 
 private fun lines(text: String): List<String> =
     text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+/**
+ * Multi-select of the OTHER routes a route must not claim (v0.7.15).
+ * The selection is stored as ids only; the rules stay where they are, so
+ * editing route B later changes what A excludes automatically. DIRECT and
+ * BLOCK pseudo-routes are not listed.
+ */
+@Composable
+private fun RouteExclusionPickerDialog(
+    route: TunnelRoute,
+    routes: List<TunnelRoute>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    val candidates = routes.filter { it.id != route.id && !it.isPseudo }
+    // Kept as an immutable set: mutating the set in place would change the
+    // state object without a state write, so checkboxes would not redraw.
+    var selected by remember(route.id) {
+        mutableStateOf(
+            route.excludedRouteIds.filter { id -> candidates.any { it.id == id } }.toSet()
+        )
+    }
+    val toggle: (String) -> Unit = { id ->
+        selected = if (id in selected) selected - id else selected + id
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.route_exclude_routes)) },
+        text = {
+            if (candidates.isEmpty()) {
+                Text(stringResource(R.string.route_exclude_routes_empty))
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    itemsIndexed(candidates, key = { _, r -> r.id }) { _, other ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { toggle(other.id) }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Checkbox(
+                                checked = other.id in selected,
+                                onCheckedChange = { toggle(other.id) }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                other.name.ifBlank { other.id },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(selected) }) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        }
+    )
+}
