@@ -11,3 +11,28 @@ The userspace TCP/IP stack, SOCKS5 and HTTP CONNECT dialers, and the TUN
 dispatch model in this repository are derived from that project's design and
 code and have been modified for per-flow rule-based routing, fake-DNS domain
 preservation, and Android VpnService integration.
+
+---
+
+Shahrah for Windows bundles the unmodified prebuilt Wintun DLL (wintun.dll,
+version 0.14.1, amd64) from https://www.wintun.net/, SHA-256
+e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce, verified in CI.
+Wintun is Copyright (C) 2018-2024 WireGuard LLC. All Rights Reserved.
+
+Wintun is licensed, not sold. The prebuilt binary is used only via the
+"Permitted API" (the API interfaces of wintun.h); it is not reverse engineered,
+modified, or used to endorse our product. Redistribution is permitted only
+because the DLL is distributed alongside software (Shahrah) that uses it solely
+through that API. The full license text ships verbatim, unmodified, as
+desktop/wintun/LICENSE.txt in the source tree and as WINTUN-LICENSE.txt inside
+the installed app directory, next to this NOTICE. Shahrah's own license
+(Apache-2.0, see LICENSE) is unchanged.
+
+Runtime and build libraries (not modified, used as dependencies):
+- Kotlin, JetBrains Compose Multiplatform, kotlinx-serialization, kotlinx-coroutines:
+  Apache License 2.0.
+- JNA (Java Native Access), net.java.dev.jna:jna 5.x: dual LGPL-2.1 / Apache-2.0;
+  used under Apache-2.0 with the bundled JNA jar, no modifications.
+- OpenJDK runtime bundled by jpackage: GPLv2 with the Classpath Exception.
+No other third-party code is bundled. No fonts are bundled with the desktop app
+(the UI uses system fonts via Skia).

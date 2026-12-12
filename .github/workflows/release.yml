@@ -42,6 +42,7 @@ jobs:
           ./gradlew --no-daemon
           -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1024m"
           --max-workers=2
+          -Phamsafar.skipDesktop=true
           :app:assembleRelease
 
       - name: Verify signature

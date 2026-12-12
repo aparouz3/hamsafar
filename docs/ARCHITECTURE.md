@@ -452,3 +452,30 @@ waits.
 **Own addresses (E4).** TUN `192.0.2.1`, fake DNS `192.0.2.2` — TEST-NET-1, outside every
 LAN-bypass range and outside the fake pool `198.18.0.0/15` — and `TunnelRouter` takes
 `ownAddresses` so no rule (LAN-bypass included) can ever match them.
+
+---
+
+## 11. Windows data plane (:engine + :desktop)
+
+The Android packet path was split into three seams so the same engine runs on
+Windows:
+
+- `PacketDevice` — `read(buf): Int`, `write(buf)`, `close()`; the Android
+  adapter wraps the TUN `FileInputStream`/`FileOutputStream`, the Windows
+  adapter wraps a Wintun session (read-wait event handled inside the device).
+- `SocketProtector` — `protect(Socket)`, `protect(DatagramSocket)`; Android
+  forwards to `VpnService.protect`, Windows sets the unicast-interface option
+  (see `docs/WINDOWS.md`).
+- `FlowOwnerResolver` — 5-tuple → app identity; Android uses
+  `ConnectivityManager.getConnectionOwnerUid`, Windows the owner-PID tables.
+
+`:desktop` owns everything Windows-specific: `win/WintunDevice` (JNA over
+`wintun.dll` loaded from the app directory), `win/WinNetwork` (`netsh`-backed
+addressing/routes/DNS), `win/WindowsFlowOwnerResolver` (IP Helper tables),
+`win/SystemProxy` (registry + `InternetSetOptionW`), `win/TunnelRuntime`
+(connect/disconnect ordering, journal, recovery, watchdog) and the Compose UI.
+
+Rules are platform-agnostic: the router sees an app identity that is a package
+name on Android and `exe:<lowercase exe>` on Windows, so one exported settings
+file serves both, with the other platform's entries kept and shown as
+"not on this system".

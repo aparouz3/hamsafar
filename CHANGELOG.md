@@ -3,6 +3,41 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [win-0.1.0] — 2026-12-12
+
+Windows preview (Stage 1). Separate tag series `win-v*`; Android versions are
+untouched. x64, Windows 10 1809+ / 11. Built and packaged only in CI
+(`windows-latest`); nothing here has been run on real Windows hardware yet —
+`docs/DEVICE-TEST-WINDOWS.md` is the acceptance test.
+
+### Added
+- `:engine` module: `TunnelEngine` extracted from `:app` behind `PacketDevice`,
+  `SocketProtector`, `FlowOwnerResolver`; Android behaviour unchanged.
+- `:desktop` Compose app: Connect/Disconnect, Proxies, Routes, Global
+  exclusions, Logs, Settings, Self-test, About; Persian (RTL) + English.
+- System-proxy mode: loopback SOCKS5+HTTP listener, WinINet proxy set/restore,
+  crash recovery, `--repair`.
+- TUN mode: Wintun adapter, journaled address/routes/DNS, `0.0.0.0/1` +
+  `128.0.0.0/1` capture (default route untouched), IPv6 route-and-drop,
+  configurable tunnel /24 chosen against the live route table, optional
+  "force DNS on all adapters", kill switch.
+- Process rules on Windows: `exe:<name>` identities coexisting with Android
+  package names; provider-app field and suggestions.
+- `--selftest`, `--repair`, diagnostics ZIP with logs/self-test/route table/
+  adapter list/settings (secrets removed).
+- GitHub workflow `windows.yml`: MSI + portable ZIP, SHA256SUMS, release on
+  `win-v*`, non-blocking Wintun smoke job.
+- Docs: `docs/WINDOWS.md` (architecture + verified API table),
+  `docs/DEVICE-TEST-WINDOWS.md`; README en/fa Windows sections; NOTICE with the
+  Wintun prebuilt license.
+
+## [0.7.16] — 2026-12-12
+
+- LAN proxy sharing (dual SOCKS5+HTTP listener, settings-driven), backup v3
+  (full settings + provenance, PBKDF2 210k + AES-256-GCM, merge/replace plans,
+  SAF export/import UI), rebrand to Shahrah (app name en/fa, teal palette,
+  launcher icon). CI + signed release in Actions.
+
 ## [0.7.15] — 2026-12-12
 
 ### Added — route isolation (no app or address in two routes)

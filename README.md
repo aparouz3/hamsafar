@@ -10,6 +10,34 @@ app exposes on `127.0.0.1:PORT`. No VLESS/VMess/Trojan/Shadowsocks, no NDK, no G
 
 فارسی: [`README.fa.md`](README.fa.md)
 
+## Windows version (preview, Stage 1)
+
+`desktop/` builds **Shahrah for Windows** (x64, Windows 10 1809+ / 11) from the same
+`:domain` router and the same userspace engine (now in `:engine`). Two capture modes:
+**system proxy** (no admin, proxy-aware apps only) and **TUN via Wintun** (admin, everything).
+Rules are identical: a flow's "app" on Windows is `exe:<name>`, and Android package names
+and Windows exe names coexist in the same rule lists. Windows-only features: provider-app
+field, route/DNS journaling with `--repair`, `--selftest`, diagnostics ZIP.
+
+Download: Releases tagged `win-v*` (`Shahrah-win-v0.1.0-x64.msi` / `-portable.zip`).
+
+- Architecture and the verified Windows API table: [`docs/WINDOWS.md`](docs/WINDOWS.md)
+- Test checklist: [`docs/DEVICE-TEST-WINDOWS.md`](docs/DEVICE-TEST-WINDOWS.md)
+
+**Unsigned build.** Windows SmartScreen and Defender will warn ("Windows protected your PC",
+possibly a "Trojan:Script/Wacatac" style heuristic on new unsigned binaries). Click *More info →
+Run anyway* if you trust the source, or build from source.
+
+**Verify the SHA-256** before running:
+
+```powershell
+Get-FileHash .\Shahrah-win-v0.1.0-x64.msi -Algorithm SHA256
+# compare with SHA256SUMS in the same release
+```
+
+ARM64 is not supported in Stage 1. The bundled `wintun.dll` is the unmodified official
+prebuilt, verified by SHA-256 in CI; see `NOTICE`.
+
 ## Features
 
 - One `VpnService`, full-tunnel TUN capture, pure-Kotlin userspace TCP/IP stack (no native code).

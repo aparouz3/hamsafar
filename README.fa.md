@@ -10,6 +10,34 @@ SOCKS5 / HTTP CONNECT انتخابی کاربر، مستقیم (`DIRECT`) یا �
 
 English: [`README.md`](README.md)
 
+## نسخهٔ ویندوز (پیش‌نمایش، مرحلهٔ ۱)
+
+پوشهٔ `desktop/` نسخهٔ **شاهراه برای ویندوز** (x64، ویندوز ۱۰ نسخهٔ 1809 به بالا / ۱۱) را
+از همان روتر `:domain` و همان موتور userspace (اکنون در `:engine`) می‌سازد. دو حالت ضبط:
+**پروکسی سیستم** (بدون ادمین، فقط اپ‌های proxy-aware) و **TUN با Wintun** (با ادمین، همه‌چیز).
+قواعد دقیقاً همان‌ها هستند: «اپ» در ویندوز `exe:<name>` است و پکیج‌های اندروید و نام exeهای
+ویندوز در همان لیست‌ها کنار هم کار می‌کنند. امکانات ویندوزی: فیلد provider app، ژورنال
+مسیر/DNS با `--repair`، `--selftest`، و ZIP تشخیصی.
+
+دریافت: ریلیزهای با تگ `win-v*` (`Shahrah-win-v0.1.0-x64.msi` / `-portable.zip`).
+
+- معماری و جدول APIهای تأییدشدهٔ ویندوز: [`docs/WINDOWS.md`](docs/WINDOWS.md)
+- چک‌لیست تست: [`docs/DEVICE-TEST-WINDOWS.md`](docs/DEVICE-TEST-WINDOWS.md)
+
+**باینری امضا نشده است.** SmartScreen و Defender هشدار می‌دهند («Windows protected your PC»
+و احتمالاً یک تشخیص heuristic مثل «Trojan:Script/Wacatac» روی باینری تازه و امضانشده).
+اگر به منبع اعتماد دارید: *More info → Run anyway*، یا از سورس بسازید.
+
+**قبل از اجرا SHA-256 را چک کنید:**
+
+```powershell
+Get-FileHash .\Shahrah-win-v0.1.0-x64.msi -Algorithm SHA256
+# با SHA256SUMS همان ریلیز مقایسه کنید
+```
+
+ARM64 در مرحلهٔ ۱ پشتیبانی نمی‌شود. فایل `wintun.dll` همان باینری رسمی و دست‌نخورده است که
+SHA-256 آن در CI بررسی می‌شود؛ در `NOTICE` ببینید.
+
 ## امکانات
 
 - یک `VpnService`، TUN کامل، پشتهٔ TCP/IP خالص کاتلین (بدون کد native).

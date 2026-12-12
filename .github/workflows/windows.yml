@@ -1,0 +1,184 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "engine/**"
+      - "domain/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - ".github/workflows/windows.yml"
+    tags: ["win-v*"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+env:
+  GRADLE_OPTS: "-Xmx2g -XX:MaxMetaspaceSize=768m"
+  WINTUN_VERSION: "0.14.1"
+  WINTUN_ZIP_SHA256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+  WINTUN_DLL_SHA256: "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+
+jobs:
+  build:
+    name: Build & Package (x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Fetch and verify Wintun DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "wintun-$env:WINTUN_VERSION.zip"
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/$zip" -OutFile $zip
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $env:WINTUN_ZIP_SHA256) { throw "wintun zip sha256 mismatch: $actual" }
+          Expand-Archive $zip -DestinationPath wintun-extract
+          $dll = "wintun-extract\bin\amd64\wintun.dll"
+          $dllHash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
+          if ($dllHash -ne $env:WINTUN_DLL_SHA256) { throw "wintun.dll sha256 mismatch: $dllHash" }
+          New-Item -ItemType Directory -Force desktop\appResources | Out-Null
+          Copy-Item $dll desktop\appResources\wintun.dll
+          Copy-Item "wintun-extract\LICENSE.txt" "desktop\appResources\WINTUN-LICENSE.txt"
+          Copy-Item NOTICE "desktop\appResources\NOTICE.txt"
+          Copy-Item LICENSE "desktop\appResources\LICENSE.txt"
+          Write-Host "wintun.dll verified: $dllHash"
+
+      - name: Generate icon
+        run: |
+          python -m pip install --quiet pillow
+          python desktop/tools/make_icon.py desktop/icons
+
+      - name: Pure-JVM tests (domain + engine)
+        run: ./gradlew --no-daemon --max-workers=2 :domain:test :engine:test
+
+      - name: Verify WiX is available
+        shell: pwsh
+        run: |
+          $wix = Get-Command candle.exe -ErrorAction SilentlyContinue
+          if (-not $wix) {
+            Write-Host "candle.exe not on PATH; installing WiX Toolset 3.14 via Chocolatey"
+            choco install wixtoolset --version=3.14.1 --no-progress -y
+            $wixPath = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+            if (Test-Path $wixPath) { $env:PATH = "$wixPath;$env:PATH"; echo "$wixPath" | Out-File -Append $env:GITHUB_PATH }
+          }
+          candle.exe -? 2>&1 | Select-Object -First 1
+
+      - name: Package MSI and app image
+        run: ./gradlew --no-daemon --max-workers=2 :desktop:packageMsi :desktop:createDistributable
+
+      - name: Portable ZIP + checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $appDir = Get-ChildItem "desktop\build\compose\binaries\main\app" -Directory | Select-Object -First 1
+          if (-not $appDir) { throw "app image not found" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath "dist\Shahrah-win-x64-portable.zip"
+          $msi = Get-ChildItem "desktop\build\compose\binaries\main\msi" -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "msi not found" }
+          Copy-Item $msi.FullName "dist\Shahrah-win-x64.msi"
+          Get-ChildItem dist | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Out-File -Encoding ascii dist\SHA256SUMS
+          Get-Content dist\SHA256SUMS
+
+      - name: Self-test on the runner (informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "desktop\build\compose\binaries\main\app" -Recurse -Filter "Shahrah.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Shahrah.exe not found" }
+          & $exe.FullName --selftest 2>&1 | Tee-Object selftest-output.txt
+          if (Test-Path selftest-output.txt) { Get-Content selftest-output.txt }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: shahrah-windows-x64
+          path: |
+            dist/Shahrah-win-x64.msi
+            dist/Shahrah-win-x64-portable.zip
+            dist/SHA256SUMS
+            selftest-output.txt
+          retention-days: 14
+
+      - name: Version tag
+        if: startsWith(github.ref, 'refs/tags/win-v')
+        id: version
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".Substring(6)
+          "value=$v" | Out-File -Append $env:GITHUB_OUTPUT
+
+      - name: Rename for release
+        if: startsWith(github.ref, 'refs/tags/win-v')
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.value }}"
+          Move-Item dist/Shahrah-win-x64.msi "dist/Shahrah-win-v$v-x64.msi"
+          Move-Item dist/Shahrah-win-x64-portable.zip "dist/Shahrah-win-v$v-x64-portable.zip"
+          Get-ChildItem dist | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Out-File -Encoding ascii dist/SHA256SUMS
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/win-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.version.outputs.value }}"
+          $notes = "Windows preview build $v (x64). Unsigned: see README for SmartScreen and SHA-256 verification. Bundles the unmodified Wintun DLL (WireGuard LLC); see NOTICE."
+          gh release create "${{ github.ref_name }}" `
+            "dist/Shahrah-win-v$v-x64.msi" `
+            "dist/Shahrah-win-v$v-x64-portable.zip" `
+            "dist/SHA256SUMS" `
+            --title "Shahrah for Windows v$v" `
+            --notes $notes
+
+  wintun-smoke:
+    name: Wintun adapter smoke (non-blocking)
+    runs-on: windows-latest
+    continue-on-error: true
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@v4
+        with:
+          name: shahrah-windows-x64
+          path: dist
+      - name: Try adapter creation through the packaged app
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Expand-Archive dist/Shahrah-win-x64-portable.zip -DestinationPath smoke
+          $exe = Get-ChildItem smoke -Recurse -Filter "Shahrah.exe" | Select-Object -First 1
+          Write-Host "runner admin: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+          & $exe.FullName --selftest 2>&1 | Tee-Object -FilePath smoke-selftest.txt
+          Get-Content smoke-selftest.txt
