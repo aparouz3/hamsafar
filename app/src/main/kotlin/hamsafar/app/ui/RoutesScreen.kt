@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -153,8 +153,7 @@ fun RoutesScreen(
                 Text(stringResource(R.string.routes_empty), modifier = Modifier.padding(top = 24.dp))
             } else {
                 LazyColumn {
-                    items(routes, key = { it.id }) { route ->
-                        val index = routes.indexOfFirst { it.id == route.id }
+                    itemsIndexed(routes, key = { _, r -> r.id }) { index, route ->
                         val isDragging = dragging == index
                         Row(
                             modifier = Modifier

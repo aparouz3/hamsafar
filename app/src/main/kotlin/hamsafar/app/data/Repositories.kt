@@ -10,8 +10,10 @@ import hamsafar.app.data.db.toGlobalEntity
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.RouteEntry
 import hamsafar.domain.TunnelRoute
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /** Routes in priority order, each with its include/exclude entries. */
@@ -20,7 +22,7 @@ class RouteRepository(private val dao: RouteDao) {
     fun observe(): Flow<List<TunnelRoute>> =
         combine(dao.observeRoutes(), dao.observeEntries()) { routes, entries ->
             routes.sortedBy { it.position }.map { it.toDomain(entries) }
-        }
+        }.flowOn(Dispatchers.IO)
 
     suspend fun current(): List<TunnelRoute> {
         val entries = dao.allEntries()
@@ -71,7 +73,7 @@ class GlobalExclusionRepository(private val dao: GlobalExclusionDao) {
     fun observe(): Flow<List<RouteEntry>> =
         dao.observe().map { list ->
             list.sortedBy { it.position }.map { it.toDomain() }
-        }
+        }.flowOn(Dispatchers.IO)
 
     suspend fun current(): List<RouteEntry> =
         dao.all().sortedBy { it.position }.map { it.toDomain() }
@@ -84,7 +86,8 @@ class GlobalExclusionRepository(private val dao: GlobalExclusionDao) {
 
 class ProxyRepository(private val dao: ProxyDao) {
 
-    fun observe(): Flow<List<ProxyProfile>> = dao.observe().map { list -> list.map { it.toDomain() } }
+    fun observe(): Flow<List<ProxyProfile>> =
+        dao.observe().map { list -> list.map { it.toDomain() } }.flowOn(Dispatchers.IO)
 
     suspend fun current(): List<ProxyProfile> = dao.all().map { it.toDomain() }
 
