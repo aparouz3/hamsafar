@@ -4,6 +4,8 @@ kotlin = "2.4.21"
 ksp = "2.3.15"
 coroutines = "1.11.0"
 junit = "4.13.2"
+compose-plugin = "1.13.0"
+jna = "5.18.1"
 
 [plugins]
 android-agp = { id = "com.android.application", version.ref = "agp" }
@@ -13,6 +15,7 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+jetbrains-compose = { id = "org.jetbrains.compose", version.ref = "compose-plugin" }
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -20,6 +23,8 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.13.0" }
 junit = { module = "junit:junit", version.ref = "junit" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 
 # AndroidX pins: newest line (compose-bom 2026.08+, core 1.19+, activity 1.13+, navigation 2.10+, lifecycle 2.11+)
 # requires AGP 9.1.0 / compileSdk 37. These are the latest compatible with AGP 8.13.2 + compileSdk 36.

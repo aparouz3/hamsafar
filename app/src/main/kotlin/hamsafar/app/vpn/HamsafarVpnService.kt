@@ -20,6 +20,8 @@ import hamsafar.domain.localsocks.LanClientsApp
 import hamsafar.domain.localsocks.LanProxyServer
 import hamsafar.domain.localsocks.Socks5Server
 import hamsafar.domain.net.HostResolver
+import hamsafar.engine.RoutingSnapshot
+import hamsafar.engine.TunnelEngine
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -249,17 +251,18 @@ class HamsafarVpnService : VpnService() {
             .joinToString(",") { it.address.hostAddress ?: "?" }))
 
         val eng = TunnelEngine(
-            tunIn = FileInputStream(fd.fileDescriptor),
-            tunOut = FileOutputStream(fd.fileDescriptor),
+            device = FdPacketDevice(
+                input = FileInputStream(fd.fileDescriptor),
+                output = FileOutputStream(fd.fileDescriptor)
+            ),
             fakeDns = FakeDnsHolder.instance,
-            uidLookup = uidLookup,
-            packageLookup = pkgLookup,
-            protectSocket = { s -> protect(s) },
-            protectDatagram = { s -> protect(s) },
+            ownerResolver = AndroidFlowOwnerResolver(uidLookup, pkgLookup),
+            protector = VpnServiceSocketProtector(this),
             fakeDnsAddress = FAKE_DNS_ADDRESS,
             upstreamDns = listOf(UPSTREAM_DNS, UPSTREAM_DNS_FALLBACK),
             resolver = hostResolver,
-            log = { msg -> tunnelLog(msg) }
+            log = { msg -> tunnelLog(msg) },
+            onFlows = { count -> VpnStatus.setFlows(count) }
         )
         eng.updateSnapshot(currentSnapshot)
         val localPort = currentSnapshot.settings.effectiveLocalProxyPort()

@@ -1,7 +1,7 @@
 package hamsafar.app.net
 
 import hamsafar.app.vpn.HamsafarVpnService
-import hamsafar.app.vpn.TunnelLog
+import hamsafar.engine.TunnelLog
 import hamsafar.domain.AppSettings
 import hamsafar.domain.ProxyProfile
 import hamsafar.domain.net.ProxySelfTest

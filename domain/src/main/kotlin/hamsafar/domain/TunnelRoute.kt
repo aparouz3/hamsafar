@@ -133,7 +133,7 @@ object EntryValidator {
 
     /** Normalizes the parts that have a canonical form; invalid items dropped. */
     fun sanitize(entry: RouteEntry): RouteEntry = entry.copy(
-        apps = entry.apps.map { it.trim() }.filter { PackageName.isValid(it) }.distinct(),
+        apps = entry.apps.map { PackageName.normalize(it) }.filter { PackageName.isValid(it) }.distinct(),
         domains = entry.domains.map { DomainMatcher.normalize(it) }
             .filter { DomainMatcher.isValidPattern(it) }.distinct(),
         targets = entry.targets.mapNotNull { IpTarget.normalize(it) }.distinct(),
@@ -143,12 +143,34 @@ object EntryValidator {
 }
 
 object PackageName {
+    /** Windows process identity, e.g. "exe:chrome.exe" (lowercase file name). */
+    const val WINDOWS_EXE_PREFIX = "exe:"
+
     fun isValid(pkg: String): Boolean {
         val p = pkg.trim()
+        if (isWindowsExe(p)) {
+            val name = p.substring(WINDOWS_EXE_PREFIX.length)
+            return name.isNotBlank() && !name.contains('\\') && !name.contains('/') && name.contains('.')
+        }
         if (p.length !in 3..255 || !p.contains('.')) return false
         return p.split('.').all { part ->
             part.isNotEmpty() && part.first().isLetter() &&
                 part.all { it.isLetterOrDigit() || it == '_' }
+        }
+    }
+
+    /** True for a Windows `exe:` app identity instead of an Android package. */
+    fun isWindowsExe(pkg: String): Boolean =
+        pkg.trim().lowercase().startsWith(WINDOWS_EXE_PREFIX)
+
+    /** Normalizes an app identity for storage: Android ids as-is, Windows
+     *  identities lower-cased after the prefix (file names are case-insensitive). */
+    fun normalize(pkg: String): String {
+        val p = pkg.trim()
+        return if (isWindowsExe(p)) {
+            WINDOWS_EXE_PREFIX + p.substring(WINDOWS_EXE_PREFIX.length).lowercase()
+        } else {
+            p
         }
     }
 }

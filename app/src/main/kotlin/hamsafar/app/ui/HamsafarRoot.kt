@@ -67,7 +67,7 @@ import androidx.compose.ui.unit.dp
 import hamsafar.app.HamsafarApp
 import hamsafar.app.R
 import hamsafar.app.vpn.HamsafarVpnService
-import hamsafar.app.vpn.TunnelLog
+import hamsafar.engine.TunnelLog
 import hamsafar.app.vpn.VpnStatus
 import hamsafar.domain.AppSettings
 import hamsafar.domain.DefaultRoute

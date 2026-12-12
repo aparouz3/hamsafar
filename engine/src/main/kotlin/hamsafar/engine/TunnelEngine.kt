@@ -1,4 +1,4 @@
-package hamsafar.app.vpn
+package hamsafar.engine
 
 import hamsafar.domain.DnsMode
 import hamsafar.domain.FakeDns
@@ -18,8 +18,6 @@ import hamsafar.domain.net.TcpRelay
 import hamsafar.domain.net.WriteQueue
 import hamsafar.domain.net.TlsSni
 import java.io.Closeable
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -47,17 +45,16 @@ import kotlin.concurrent.thread
  * All per-flow state is confined to the flow's lock.
  */
 class TunnelEngine(
-    private val tunIn: FileInputStream,
-    private val tunOut: FileOutputStream,
+    private val device: PacketDevice,
     private val fakeDns: FakeDns,
-    private val uidLookup: (FlowInfo.Protocol, srcIp: String, srcPort: Int, dstIp: String, dstPort: Int) -> Int,
-    private val packageLookup: (Int) -> String?,
-    private val protectSocket: (Socket) -> Boolean,
-    private val protectDatagram: (DatagramSocket) -> Boolean,
+    private val ownerResolver: FlowOwnerResolver,
+    private val protector: SocketProtector,
     private val fakeDnsAddress: String,
     private val upstreamDns: List<String>,
     private val resolver: HostResolver,
-    private val log: (String) -> Unit = {}
+    private val log: (String) -> Unit = {},
+    /** Live flow count for the UI status; a no-op in tests. */
+    private val onFlows: (Int) -> Unit = {}
 ) {
     companion object {
         const val MTU = 1500
@@ -238,7 +235,7 @@ class TunnelEngine(
         }
         try {
             s = newDialSocket()
-            if (!protectSocket(s)) throw ProxyDialException("protect() failed for proxy socket")
+            if (!protector.protect(s)) throw ProxyDialException("protect() failed for proxy socket")
             val addr = resolver.resolveAddress(profile.host)
                 ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
             s.connect(InetSocketAddress(addr, profile.port), DIAL_TIMEOUT_MS)
@@ -289,7 +286,7 @@ class TunnelEngine(
         var s: Socket? = null
         try {
             s = newDialSocket()
-            if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
+            if (!protector.protect(s)) throw IOException("protect() failed for direct socket")
             val addr = resolver.resolveAddress(host)
                 ?: throw ProxyDialException("cannot resolve $host")
             if (snapshot.isSinkhole(addr.hostAddress ?: "")) {
@@ -325,11 +322,7 @@ class TunnelEngine(
         udpFlows.clear()
         dialers.shutdownNow()
         try {
-            tunIn.close()
-        } catch (_: IOException) {
-        }
-        try {
-            tunOut.close()
+            device.close()
         } catch (_: IOException) {
         }
         flowCountRef.set(0)
@@ -341,7 +334,7 @@ class TunnelEngine(
         val buf = ByteArray(MAX_READ)
         try {
             while (running.get()) {
-                val n = tunIn.read(buf)
+                val n = device.read(buf)
                 if (n <= 0) {
                     if (n < 0) break else continue
                 }
@@ -423,8 +416,8 @@ class TunnelEngine(
             if (stats.quicBlocks <= 5 || stats.quicBlocks % 100 == 0L) {
                 val key = FlowKey(p.srcIp, dg.srcPort, p.dstIp, dg.dstPort, IpPacket.PROTO_UDP)
                 val uid = quicUidCache.getOrPut(key) {
-                    val u = uidLookup(FlowInfo.Protocol.UDP, p.srcIp, dg.srcPort, p.dstIp, dg.dstPort)
-                    if (u >= 0) "uid=$u (${packageLookup(u) ?: "-"})" else "uid=unknown"
+                    val owner = ownerResolver.resolve(FlowInfo.Protocol.UDP, p.srcIp, dg.srcPort, p.dstIp, dg.dstPort)
+                    ownerLabel(owner)
                 }
                 log("quic block ${p.dstIp}:443 $uid (total=${stats.quicBlocks})")
             }
@@ -457,8 +450,8 @@ class TunnelEngine(
                 val first = writeQueue.poll(500) ?: continue
                 batch.add(first)
                 writeQueue.drainTo(batch)
-                for (packet in batch) tunOut.write(packet)
-                tunOut.flush()
+                for (packet in batch) device.write(packet, 0, packet.size)
+                device.flush()
             }
         } catch (_: IOException) {
             // tun fd closed during stop()
@@ -472,8 +465,7 @@ class TunnelEngine(
     // ------------------------------------------------------------- routing
 
     private fun flowInfo(key: FlowKey, protocol: FlowInfo.Protocol): FlowInfo {
-        val uid = uidLookup(protocol, key.srcIp, key.srcPort, key.dstIp, key.dstPort)
-        val pkg = if (uid >= 0) packageLookup(uid) else null
+        val owner = ownerResolver.resolve(protocol, key.srcIp, key.srcPort, key.dstIp, key.dstPort)
         val domain = fakeDns.reverseLookup(key.dstIp)
         return FlowInfo(
             protocol = protocol,
@@ -481,10 +473,18 @@ class TunnelEngine(
             dstIp = key.dstIp,
             srcPort = key.srcPort,
             dstPort = key.dstPort,
-            uid = uid,
-            packageName = pkg,
+            uid = owner.uid,
+            packageName = owner.appId,
             domain = domain
         )
+    }
+
+    /** `uid=10021 (com.app)` on Android, `exe=chrome.exe` on Windows. */
+    private fun ownerLabel(owner: FlowOwner): String = when {
+        owner.uid >= 0 && owner.appId != null -> "uid=${owner.uid} (${owner.appId})"
+        owner.uid >= 0 -> "uid=${owner.uid}"
+        owner.appId != null -> "exe=${owner.appId.removePrefix("exe:")}"
+        else -> "uid=unknown"
     }
 
     private fun hostFor(key: FlowKey): String = fakeDns.reverseLookup(key.dstIp) ?: key.dstIp
@@ -787,7 +787,7 @@ class TunnelEngine(
             var s: Socket? = null
             try {
                 s = newDialSocket()
-                if (!protectSocket(s)) throw IOException("protect() failed for direct socket")
+                if (!protector.protect(s)) throw IOException("protect() failed for direct socket")
                 // In fake-DNS mode the client dialed a 198.18.x.x placeholder;
                 // the socket must connect to the real name, not the placeholder.
                 // The system resolver is fake while this VPN owns the network,
@@ -1079,8 +1079,8 @@ class TunnelEngine(
         }
 
         private fun flowUidLabel(): String {
-            val uid = uidLookup(FlowInfo.Protocol.TCP, key.srcIp, key.srcPort, key.dstIp, key.dstPort)
-            return if (uid >= 0) packageLookup(uid) ?: uid.toString() else "?"
+            val owner = ownerResolver.resolve(FlowInfo.Protocol.TCP, key.srcIp, key.srcPort, key.dstIp, key.dstPort)
+            return owner.appId ?: if (owner.uid >= 0) owner.uid.toString() else "?"
         }
 
         private fun readUpstream(s: Socket) {
@@ -1298,7 +1298,7 @@ class TunnelEngine(
                 removeUdp(this)
                 return
             }
-            if (!protectDatagram(s)) {
+            if (!protector.protect(s)) {
                 log("protect() failed for udp socket")
                 closeQuietly(s)
                 removeUdp(this)
@@ -1467,7 +1467,7 @@ class TunnelEngine(
                     var s: DatagramSocket? = null
                     try {
                         s = DatagramSocket()
-                        if (!protectDatagram(s)) continue
+                        if (!protector.protect(s)) continue
                         s.soTimeout = 3000
                         val addr = InetAddress.getByName(server)
                         s.send(DatagramPacket(query, query.size, addr, 53))
@@ -1589,7 +1589,7 @@ class TunnelEngine(
                     if (flow.idleFor(now) > UDP_IDLE_MS) flow.close()
                 }
                 fakeDns.evictExpired(now)
-                VpnStatus.setFlows(flowCountRef.get())
+                onFlows(flowCountRef.get())
                 if (now - lastStatsAt >= STATS_MS) {
                     lastStatsAt = now
                     val hw = writeQueue.takeHighWater()
@@ -1617,7 +1617,7 @@ class TunnelEngine(
     }
 
     private fun bumpFlows(delta: Int) {
-        VpnStatus.setFlows(flowCountRef.addAndGet(delta).coerceAtLeast(0))
+        onFlows(flowCountRef.addAndGet(delta).coerceAtLeast(0))
     }
 
     private fun closeQuietly(c: Closeable?) {

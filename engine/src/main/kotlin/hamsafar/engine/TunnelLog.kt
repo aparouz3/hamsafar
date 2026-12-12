@@ -1,4 +1,4 @@
-package hamsafar.app.vpn
+package hamsafar.engine
 
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -6,9 +6,9 @@ import java.util.Locale
 
 /**
  * Small in-memory log of what the tunnel did (dial decisions, DNS answers,
- * dial failures). Kept in the process so the Settings screen can hand a
- * shareable dump to the user — without a device logcat there is no way to
- * diagnose "nothing connects" reports.
+ * dial failures). Kept in the process so the UI can hand a shareable dump
+ * to the user — without a device logcat there is no way to diagnose
+ * "nothing connects" reports.
  */
 object TunnelLog {
 

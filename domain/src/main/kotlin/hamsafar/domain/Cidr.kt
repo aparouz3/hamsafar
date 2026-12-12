@@ -34,6 +34,23 @@ class Cidr private constructor(
         return true
     }
 
+    /** Canonical network address (host bits zero), e.g. "10.0.0.0". */
+    fun networkAddress(): String = formatAddress(bytes)
+
+    /** IPv4 base address as unsigned 32-bit network-order int, or -1 for IPv6. */
+    fun baseInt(): Int = if (bytes.size == 4) {
+        ((bytes[0].toInt() and 0xFF) shl 24) or ((bytes[1].toInt() and 0xFF) shl 16) or
+            ((bytes[2].toInt() and 0xFF) shl 8) or (bytes[3].toInt() and 0xFF)
+    } else {
+        -1
+    }
+
+    /** True when the two prefixes share any address (either contains the other's base). */
+    fun overlaps(other: Cidr): Boolean {
+        if (bytes.size != other.bytes.size) return false
+        return contains(other.networkAddress()) || other.contains(networkAddress())
+    }
+
     override fun toString(): String = "${formatAddress(bytes)}/$prefixBits"
 
     companion object {

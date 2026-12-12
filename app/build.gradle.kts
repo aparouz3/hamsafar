@@ -85,6 +85,7 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     implementation(project(":domain"))
+    implementation(project(":engine"))
 
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)

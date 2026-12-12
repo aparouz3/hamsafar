@@ -3,7 +3,7 @@ package hamsafar.app.ui
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import hamsafar.app.vpn.TunnelLog
+import hamsafar.engine.TunnelLog
 import java.util.concurrent.atomic.AtomicLong
 
 /**
