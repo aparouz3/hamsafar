@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import hamsafar.app.ui.HamsafarRoot
+import hamsafar.app.ui.HamsafarTheme
 import hamsafar.app.vpn.HamsafarVpnService
 import hamsafar.app.vpn.VpnStatus
 
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
         setContent {
-            MaterialTheme {
+            HamsafarTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     HamsafarRoot(onToggleVpn = { toggle() })
                 }

@@ -3,6 +3,14 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.8] — 2026-12-11
+
+### Added — dark mode
+- Full Material 3 palette (`HamsafarTheme`): the UI now follows the system light/dark
+  switch, with Android 12+ dynamic (wallpaper) colors and neutral defaults below that.
+- Dark variants for the latency chips (green/yellow/red/gray were tuned for light
+  surfaces only), so ping results stay readable on a dark background.
+
 ## [0.7.7] — 2026-12-11
 
 ### Fixed — domain-scoped routes never matched on real-IP destinations

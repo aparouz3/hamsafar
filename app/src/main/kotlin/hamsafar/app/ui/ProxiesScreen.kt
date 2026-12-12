@@ -2,6 +2,7 @@ package hamsafar.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -162,28 +163,33 @@ fun ProxiesScreen(
 /** Colored latency chip: gray untested, green/yellow/red by via-proxy median. */
 @Composable
 internal fun PingChip(result: PingResult?, pinging: Boolean) {
+    val dark = isSystemInDarkTheme()
+    val gray = if (dark) Color(0xFFBDBDBD) else Color(0xFF9E9E9E)
+    val red = if (dark) Color(0xFFEF9A9A) else Color(0xFFD32F2F)
+    val green = if (dark) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val yellow = if (dark) Color(0xFFFFD54F) else Color(0xFFF9A825)
     val label: String
     val color: Color
     when {
         pinging -> {
             label = "…"
-            color = Color(0xFF9E9E9E)
+            color = gray
         }
         result == null -> {
             label = stringResource(R.string.ping_never)
-            color = Color(0xFF9E9E9E)
+            color = gray
         }
         !result.ok -> {
             label = failureLabel(result.failure)
-            color = Color(0xFFD32F2F)
+            color = red
         }
         else -> {
             val ms = result.viaProxyMs ?: 0L
             label = stringResource(R.string.ping_result, ms)
             color = when {
-                ms <= PingThresholds.GREEN_MS -> Color(0xFF2E7D32)
-                ms <= PingThresholds.YELLOW_MS -> Color(0xFFF9A825)
-                else -> Color(0xFFD32F2F)
+                ms <= PingThresholds.GREEN_MS -> green
+                ms <= PingThresholds.YELLOW_MS -> yellow
+                else -> red
             }
         }
     }
