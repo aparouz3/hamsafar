@@ -70,7 +70,7 @@ object SiteTest {
                     sb.append('\n')
                 }
                 sb.append("  verdict: ").append(r.verdict()).append('\n')
-                TunnelLog.log(r.asLogLine(profile))
+                TunnelLog.add(r.asLogLine(profile))
             }
         }
         sb.toString()
