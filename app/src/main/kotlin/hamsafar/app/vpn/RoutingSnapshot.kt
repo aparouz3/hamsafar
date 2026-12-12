@@ -33,7 +33,8 @@ class RoutingSnapshot(
         routes,
         globalExclusions + if (settings.lanBypass) LanBypass.entries() else emptyList(),
         settings.defaultAction(),
-        isSinkhole = sinkhole::isSuspect
+        isSinkhole = sinkhole::isSuspect,
+        ownAddresses = setOf(HamsafarVpnService.TUN_ADDRESS, HamsafarVpnService.FAKE_DNS_ADDRESS)
     )
 
     fun router(): TunnelRouter = router

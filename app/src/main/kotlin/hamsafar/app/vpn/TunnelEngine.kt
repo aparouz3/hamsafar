@@ -7,6 +7,7 @@ import hamsafar.domain.ProxyProfile
 import hamsafar.domain.ProxyType
 import hamsafar.domain.RouteDecision
 import hamsafar.domain.net.DnsCodec
+import hamsafar.domain.net.FlowBudget
 import hamsafar.domain.net.FlowKey
 import hamsafar.domain.net.HostResolver
 import hamsafar.domain.net.HttpConnect
@@ -14,6 +15,7 @@ import hamsafar.domain.net.IpPacket
 import hamsafar.domain.net.ProxyDialException
 import hamsafar.domain.net.Socks5
 import hamsafar.domain.net.TcpRelay
+import hamsafar.domain.net.WriteQueue
 import hamsafar.domain.net.TlsSni
 import java.io.Closeable
 import java.io.FileInputStream
@@ -62,9 +64,16 @@ class TunnelEngine(
         /** Client bytes held while the upstream dial is in flight. */
         private const val MAX_PENDING_BYTES = 65536
         /** Bounded SNI sniff in the new default mode (legacy waits forever). */
-        private const val SNI_WAIT_MS = 1_500L
+        private const val SNI_WAIT_MS = 400L
         private const val MAX_READ = 32767
-        private const val WRITE_QUEUE = 512
+        /**
+         * TUN write queue depth. 2048 packets ≈ 2.8 MB worst case; the queue
+         * used to be 512 and overflowed during large downloads, which then
+         * killed flows with retransmit-limit.
+         */
+        private const val WRITE_QUEUE = 2048
+        /** Shared cap on all per-flow send buffers (TcpRelay flow control). */
+        private const val FLOW_BUDGET_BYTES = 4 * 1024 * 1024
         private const val DNS_TTL_SEC = 3600
         private const val UDP_IDLE_MS = 120_000L
         private const val HOUSEKEEPING_MS = 1_000L
@@ -87,6 +96,10 @@ class TunnelEngine(
         @Volatile var directDialFailures = 0L
         @Volatile var quicBlocks = 0L
         @Volatile var poisonedAnswers = 0L
+        @Volatile var retransmits = 0L
+        @Volatile var retransmitCloses = 0L
+        @Volatile var bytesUp = 0L
+        @Volatile var bytesDown = 0L
     }
 
     private val stats = Stats()
@@ -94,8 +107,12 @@ class TunnelEngine(
 
     private val running = AtomicBoolean(false)
     private var v6DropCount = 0
-    private val writeQueue = LinkedBlockingQueue<ByteArray>(WRITE_QUEUE)
-    private val lastWriteDropLogMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val writeQueue = WriteQueue(WRITE_QUEUE)
+    /** Shared send-buffer budget for every TcpRelay (bounded phone memory). */
+    private val flowBudget = FlowBudget(FLOW_BUDGET_BYTES)
+    private val lastQueueFullLogMs = java.util.concurrent.atomic.AtomicLong(0L)
+    /** uid lookup cache for QUIC-block log lines (per destination:port). */
+    private val quicUidCache = java.util.concurrent.ConcurrentHashMap<FlowKey, String>()
 
     /** profileId -> epoch ms until which the profile is skipped (shared by all flows). */
     private val profileCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -367,7 +384,7 @@ class TunnelEngine(
             return
         }
 
-        val flow = TcpFlow(key, seg.seq)
+        val flow = TcpFlow(key, seg.seq, seg.options)
         if (tcpFlows.putIfAbsent(key, flow) == null) {
             flow.start()
         }
@@ -394,7 +411,12 @@ class TunnelEngine(
             // makes Chrome/YouTube fall back to TCP within a second or two.
             stats.quicBlocks++
             if (stats.quicBlocks <= 5 || stats.quicBlocks % 100 == 0L) {
-                log("quic block ${p.dstIp}:443 uid? (total=${stats.quicBlocks})")
+                val key = FlowKey(p.srcIp, dg.srcPort, p.dstIp, dg.dstPort, IpPacket.PROTO_UDP)
+                val uid = quicUidCache.getOrPut(key) {
+                    val u = uidLookup(IpPacket.PROTO_UDP, p.srcIp, dg.srcPort, p.dstIp, dg.dstPort)
+                    if (u >= 0) "uid=$u (${packageLookup(u) ?: "-"})" else "uid=unknown"
+                }
+                log("quic block ${p.dstIp}:443 $uid (total=${stats.quicBlocks})")
             }
             return
         }
@@ -412,23 +434,20 @@ class TunnelEngine(
         }
     }
 
-    private fun writeTun(packet: ByteArray) {
-        if (!writeQueue.offer(packet)) {
-            // Queue full: drop the newest packet, the stack retransmits.
-            // A burst can drop hundreds per second; log at most once a second.
-            val now = System.currentTimeMillis()
-            val last = lastWriteDropLogMs.get()
-            if (now - last >= 1000 && lastWriteDropLogMs.compareAndSet(last, now)) {
-                log("write queue full, dropping packet (rate-limited)")
-            }
-        }
+    private fun writeTun(packet: ByteArray): Boolean {
+        return writeQueue.offer(packet)
     }
 
     private fun writeLoop() {
         try {
+            val batch = ArrayList<ByteArray>(64)
             while (running.get()) {
-                val packet = writeQueue.poll(500, TimeUnit.MILLISECONDS) ?: continue
-                tunOut.write(packet)
+                batch.clear()
+                // Batch: one blocking poll, then drain what is already queued.
+                val first = writeQueue.poll(500) ?: continue
+                batch.add(first)
+                writeQueue.drainTo(batch)
+                for (packet in batch) tunOut.write(packet)
                 tunOut.flush()
             }
         } catch (_: IOException) {
@@ -468,7 +487,12 @@ class TunnelEngine(
     private val loggedSuccess = ConcurrentHashMap<String, Int>()
     private val FIRST_SUCCESS_PER_HOST = 3
 
-    private inner class TcpFlow(val key: FlowKey, private val synSeq: Int) : TcpRelay.Sink {
+    private inner class TcpFlow(
+        val key: FlowKey,
+        private val synSeq: Int,
+        /** Client's SYN options, needed for the window-scale handshake. */
+        private val clientSynOptions: ByteArray = ByteArray(0)
+    ) : TcpRelay.Sink {
         /** Stable id for correlating all log lines of this flow. */
         val id: Long = nextFlowId.getAndIncrement()
         /**
@@ -536,7 +560,9 @@ class TunnelEngine(
                 initialSeq = ourIsn,
                 mtu = MTU,
                 sink = this,
-                emit = { packet -> writeTun(packet) }
+                emit = { packet -> writeTun(packet) },
+                budget = flowBudget,
+                clientSynOptions = clientSynOptions
             )
         }
 
@@ -1024,10 +1050,14 @@ class TunnelEngine(
                 pending = null
                 ensureRelayLocked()
             }
+            val r = synchronized(lock) { relay }
             val flowKey = "${flowUidLabel()}@${hostFor(key)}"
             val count = loggedSuccess.compute(flowKey) { _, v -> (v ?: 0) + 1 } ?: 1
             if (count <= FIRST_SUCCESS_PER_HOST) {
-                log("open TCP flow=$id $what")
+                log(
+                    "open TCP flow=$id $what" +
+                        " wnd=${r?.advertisedWindow() ?: "-"} scale=${r?.windowScaleOut() ?: "-"}"
+                )
             }
             thread(name = "hamsafar-tcp-read") { readUpstream(s) }
         }
@@ -1042,7 +1072,21 @@ class TunnelEngine(
             try {
                 val ins = s.getInputStream()
                 while (!dead.get()) {
-                    val n = ins.read(buf)
+                    // Backpressure (v0.7.14): only read what the relay and the
+                    // shared budget can already accept. A slow TUN therefore
+                    // lets the socket buffer fill and the server's TCP window
+                    // closes, instead of us dropping packets into a full queue.
+                    val space = synchronized(lock) { relay?.writableSpace() ?: 0 }
+                    if (space <= 0) {
+                        try {
+                            Thread.sleep(5)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return
+                        }
+                        continue
+                    }
+                    val n = ins.read(buf, 0, minOf(space, buf.size))
                     if (n < 0) {
                         if (closeReason == "error") closeReason = "upstream-fin"
                         break
@@ -1054,6 +1098,7 @@ class TunnelEngine(
                             .joinToString("") { "%02x".format(it) }
                     }
                     recvBytes += n
+                    stats.bytesDown += n
                     synchronized(lock) { relay?.onUpstreamData(buf, 0, n) }
                 }
             } catch (e: IOException) {
@@ -1101,6 +1146,7 @@ class TunnelEngine(
                     out.write(data, off, len)
                     out.flush()
                     sentBytes += len
+                    stats.bytesUp += len
                 }
             } catch (e: IOException) {
                 log("upstream write failed flow=$id: ${e.message}")
@@ -1118,6 +1164,7 @@ class TunnelEngine(
         override fun close() {
             dead.set(true)
             synchronized(lock) {
+                relay?.discardBuffer()
                 relay = null
                 closeQuietly(socket)
                 socket = null
@@ -1175,6 +1222,7 @@ class TunnelEngine(
             synchronized(lock) {
                 closeQuietly(socket)
                 socket = null
+                relay?.discardBuffer()
                 relay = null
             }
             logCloseIfNeeded()
@@ -1192,8 +1240,16 @@ class TunnelEngine(
             val interesting = (sentBytes > 0 && recvBytes == 0L) ||
                 closeReason !in setOf("client-fin", "upstream-fin") ||
                 durMs <= 2000
+            val r = synchronized(lock) { relay }
+            val rt = r?.retransmits ?: 0L
+            val qd = r?.queueDrops ?: 0L
+            if (closeReason == "retransmit-limit") stats.retransmitCloses++
+            stats.retransmits += rt
             if (interesting) {
-                log("flow-close flow=$id reason=$closeReason up=$sentBytes down=$recvBytes durMs=$durMs firstByteMs=$fb$hex")
+                log(
+                    "flow-close flow=$id reason=$closeReason up=$sentBytes down=$recvBytes " +
+                        "durMs=$durMs firstByteMs=$fb retransmits=$rt queueDrops=$qd$hex"
+                )
             }
         }
     }
@@ -1348,22 +1404,14 @@ class TunnelEngine(
      * or `dns-fail` so the device log is decisive.
      */
     /**
-     * True when [name] (with resolved [ip]) would be routed DIRECT by the
-     * current snapshot, so ROUTED DNS can leave its real A record intact.
+     * True when [name] can never be claimed by a proxy (any app), so ROUTED
+     * DNS can leave its real A record intact. v0.7.14 delegates to the
+     * router: a DNS query has no uid, so app-only and full-include proxy
+     * entries force a fake IP even when the domain-only decision said DIRECT
+     * (E2/E3).
      */
-    private fun isDirectName(name: String, ip: String): Boolean {
-        val probe = FlowInfo(
-            protocol = FlowInfo.Protocol.TCP,
-            srcIp = "127.0.0.1",
-            dstIp = if (HostResolver.isIpLiteral(ip)) ip else "",
-            srcPort = 0,
-            dstPort = 443,
-            uid = -1,
-            packageName = null,
-            domain = name.lowercase()
-        )
-        return snapshot.route(probe) == RouteDecision.Direct
-    }
+    private fun keepsRealAnswer(name: String, ip: String): Boolean =
+        !snapshot.router().needsFakeIp(name, ip)
 
     private fun buildFakeDnsAnswer(payload: ByteArray, offset: Int, length: Int, channel: String): ByteArray? {
         val q = DnsCodec.parseQuery(payload, offset, length)
@@ -1440,7 +1488,7 @@ class TunnelEngine(
                                 payloadLen = empty.size
                                 shown = "-"
                                 tag = "aaaa->empty"
-                            } else if (tag == "real" && qtype == DnsCodec.TYPE_A && q2 != null && !isDirectName(name, shown)) {
+                            } else if (tag == "real" && qtype == DnsCodec.TYPE_A && q2 != null && !keepsRealAnswer(name, shown)) {
                                 val fake = fakeDns.resolve(name)
                                 if (fake != null) {
                                     val rebuilt = DnsCodec.buildResponse(query, query.size, q2, fake, DNS_TTL_SEC)
@@ -1528,13 +1576,24 @@ class TunnelEngine(
                 VpnStatus.setFlows(flowCountRef.get())
                 if (now - lastStatsAt >= STATS_MS) {
                     lastStatsAt = now
+                    val hw = writeQueue.takeHighWater()
                     log(
                         "stats dns=${stats.dnsQueries} fake=${stats.fakeAnswers}" +
                             " real=${stats.realAnswers} poisoned=${stats.poisonedAnswers}" +
                             " sni=${stats.sniRecoveries} poison-fb=${stats.sinkholeFallbacks}" +
                             " direct-fail=${stats.directDialFailures} quic-block=${stats.quicBlocks}" +
-                            " flows=${flowCountRef.get()} dnsMode=${snapshot.settings.dnsMode}"
+                            " flows=${flowCountRef.get()} dnsMode=${snapshot.settings.dnsMode}" +
+                            " txq=${writeQueue.depth()}/${WRITE_QUEUE} txqHighWtr=$hw" +
+                            " txqFull=${writeQueue.fullEvents} retx=${stats.retransmits}" +
+                            " retxCloses=${stats.retransmitCloses}" +
+                            " budgetUsed=${flowBudget.usedBytes()}/${FLOW_BUDGET_BYTES}" +
+                            " kbpsDown=${stats.bytesDown * 8 / (STATS_MS / 1000)}" +
+                            " kbpsUp=${stats.bytesUp * 8 / (STATS_MS / 1000)}"
                     )
+                    stats.retransmits = 0
+                    stats.retransmitCloses = 0
+                    stats.bytesDown = 0
+                    stats.bytesUp = 0
                 }
             }
         } catch (_: InterruptedException) {

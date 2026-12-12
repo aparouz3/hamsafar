@@ -846,7 +846,7 @@ private fun parseLogLineForExplain(line: String): hamsafar.domain.FlowInfo? {
     val pkg = uidPkg?.takeIf { it.contains('.') }
     return hamsafar.domain.FlowInfo(
         protocol = hamsafar.domain.FlowInfo.Protocol.TCP,
-        srcIp = "172.19.0.1",
+        srcIp = "192.0.2.1",
         dstIp = ip,
         srcPort = 0,
         dstPort = port,

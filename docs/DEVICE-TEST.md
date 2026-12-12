@@ -139,7 +139,7 @@ Setup: V2rayNG connected to a working config with the local SOCKS port listening
 Preconditions: Private DNS = Automatic, system resolver = the ISP router, log cleared while
 connected, Settings → Diagnostics → DNS self-test available.
 
-- [ ] Tunnel up log shows `tunnel up: 172.19.0.1, fake dns 172.19.0.2` and
+- [ ] Tunnel up log shows `tunnel up: 192.0.2.1, fake dns 192.0.2.2` and
       `sinkhole=10.10.34.0/24 blockQuic=true`.
 - [ ] **DNS self-test** lists youtube.com / x.com / whatsapp.com / google.com / telegram.org
       with a label each; on this network the blocked names should show `suspect sinkhole` or
@@ -190,3 +190,15 @@ before and after each site; the new lines are what matter.
       falls back to fake-map/IP rules; watch for `ech-detected` lines.
 - [ ] Log lines to send back: `up-connect`, `flow-close`, `profile-health`, `ech-detected`,
       `loop-suspect`, `decide ... matched=...`, and the Test sites report.
+
+## 13. v0.7.14 — load, streaming, window scaling
+
+- [ ] Large download through the tunnel (e.g. a 50-100 MB file or a Play Store app update): it completes, and the 30 s stats lines show `txqFull=0` (or near zero) and no `reason=retransmit-limit` lines. Some `retx=` is normal on a lossy path.
+- [ ] ChatGPT streaming reply for 60 s: the reply streams to the end; no `ws.chatgpt.com ... reason=retransmit-limit` in the log.
+- [ ] Claude chat: `dns-ans claude.ai ... [fake]` (not `[real]`), the flow dials without `sni wait timeout`, and the proxy receives the **domain** target (`open TCP ... wnd=... scale=...`, `up-connect ... target=claude.ai:443`).
+- [ ] WhatsApp media (photo/video) uploads and downloads: `flow-close` for the media flow ends with `client-fin`/`upstream-fin`, not `retransmit-limit`.
+- [ ] Speed test of a big file: reported throughput is in the same class as v0.7.13 or better; `kbpsDown` in the stats line roughly matches.
+- [ ] No `172.19.0.x` in `decide`/`matched=` lines: the tunnel's own addresses are `192.0.2.1`/`192.0.2.2` and unspecified flows show `tunnel-own-address` when they hit them.
+- [ ] `quic block` lines show `uid=<n> (<package>)` when the uid is resolvable.
+
+Send back: the 30 s stats lines, every `reason=retransmit-limit` or queue-full line, and one `open TCP ... wnd scale` line per proxy.

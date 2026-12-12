@@ -43,6 +43,23 @@ class CompiledRouteEntry(val entry: RouteEntry) {
         if (ports != null && !ports.contains(flow.dstPort)) return false
         return true
     }
+
+    /**
+     * DNS-time probe (v0.7.14): could this entry claim [domain] for *some*
+     * app on *some* port? The DNS query has no uid and no port, so app and
+     * port conditions are wildcards here. IP-target conditions are not — a
+     * fake IP would silently break an IP-based entry, so those never force a
+     * fake answer (they keep working on the real IP).
+     */
+    fun couldClaimDomain(domain: String, protocol: FlowInfo.Protocol = FlowInfo.Protocol.TCP): Boolean {
+        if (!entry.enabled) return false
+        if (entry.targets.isNotEmpty()) return false
+        if (entry.protocols.isNotEmpty() && protocol !in entry.protocols) return false
+        if (entry.domains.isNotEmpty() &&
+            entry.domains.none { DomainMatcher.matches(domain, it) }
+        ) return false
+        return true
+    }
 }
 
 /**
@@ -83,7 +100,9 @@ class TunnelRouter(
     routes: List<TunnelRoute>,
     globalExclusions: List<RouteEntry> = emptyList(),
     private val defaultAction: RouteDecision = RouteDecision.Direct,
-    private val isSinkhole: (String) -> Boolean = { false }
+    private val isSinkhole: (String) -> Boolean = { false },
+    /** The tunnel's own addresses (TUN + fake DNS); never routed. */
+    private val ownAddresses: Set<String> = emptySet()
 ) {
 
     private class CompiledRoute(
@@ -106,22 +125,85 @@ class TunnelRouter(
     fun route(flow: FlowInfo): RouteDecision = explain(flow).decision
 
     /**
-     * True when this flow's route could change if its TLS SNI were known:
-     * some enabled include entry is domain-scoped and every other condition
-     * already matches. The engine uses this to decide whether to read the
-     * ClientHello before dialing (real-IP destinations have no fake-map name).
+     * True when this flow's route could change if its TLS SNI were known.
+     *
+     * v0.7.14: an SNI wait is pointless when the decision is already final.
+     * Since routing is first-match over non-domain conditions, a flow that
+     * matched a route's app/IP/port conditions can only change its outcome
+     * through a domain entry of *that same* route (global exclusions can, but
+     * a matched route already outranks nothing above it). An app-only include
+     * (E2) therefore dials immediately instead of burning 1.5 s per flow.
      */
     fun needsSni(flow: FlowInfo): Boolean {
         if (flow.domain != null) return false
         val poisoned = isSinkhole(flow.dstIp)
+        val matched = explain(flow)
+        if (matched.routeId != null) {
+            val c = compiled.firstOrNull { it.route.id == matched.routeId }
+            if (c != null) {
+                val routeHasDomainRule =
+                    c.includes.any { it.entry.domains.isNotEmpty() } ||
+                        c.excludes.any { it.entry.domains.isNotEmpty() }
+                if (!routeHasDomainRule) return false
+                // Domain-scoped conditions exist only in the route that
+                // already matched: the SNI can still change this flow.
+                return c.includes.any { e ->
+                    e.entry.domains.isNotEmpty() && e.withoutDomain(flow, poisoned)
+                } || c.excludes.any { e ->
+                    e.entry.domains.isNotEmpty() && e.withoutDomain(flow, poisoned)
+                }
+            }
+        }
         return compiled.any { c ->
             c.includes.any { e ->
+                e.entry.domains.isNotEmpty() && e.withoutDomain(flow, poisoned)
+            } || c.excludes.any { e ->
                 e.entry.domains.isNotEmpty() && e.withoutDomain(flow, poisoned)
             }
         }
     }
 
+    /**
+     * ROUTED-mode DNS decision (v0.7.14): should this name get a fake IP?
+     *
+     * A DNS query has no uid, so any proxy route that *could* claim the name
+     * for some app — app-only includes, full-include routes, keyword/suffix
+     * entries — makes a real answer unsafe: the flow would be dialed to a real
+     * IP and lose its domain (E2/E3). Only names no proxy can ever claim are
+     * answered for real: an explicit global domain exclusion, or when no proxy
+     * route exists/applies and the default action is not Proxy.
+     */
+    fun needsFakeIp(name: String, ip: String): Boolean {
+        val domain = name.lowercase().trimEnd('.')
+        if (domain.isEmpty()) return false
+        // A global domain exclusion is checked before every route, so a real
+        // answer is safe even for app-only proxies.
+        if (globals.any { g ->
+                g.entry.domains.isNotEmpty() && g.entry.domains.any { DomainMatcher.matches(domain, it) }
+            }
+        ) {
+            return false
+        }
+        val proxyCouldApply = compiled.any { c ->
+            c.route.kind == RouteKind.PROXY && when {
+                c.route.fullInclude -> true
+                else -> c.includes.any { e -> e.couldClaimDomain(domain) }
+            }
+        }
+        if (proxyCouldApply) return true
+        return defaultAction is RouteDecision.Proxy
+    }
+
     fun explain(flow: FlowInfo): RouteExplanation {
+        // The tunnel's own addresses are handled inside the engine; they must
+        // never be matched by LAN-bypass or any other rule (E4).
+        if (flow.dstIp in ownAddresses) {
+            return RouteExplanation(
+                decision = RouteDecision.Direct,
+                matchedEntryId = "tunnel-own-address",
+                poisonedDestination = false
+            )
+        }
         // Sinkhole destinations bypass every IP-based condition; only app and
         // domain rules may decide them, and they are dialed by name.
         val poisoned = isSinkhole(flow.dstIp)
@@ -227,6 +309,10 @@ class TunnelRouter(
         val out = ArrayList<String>()
         out += "explain uid=${flow.packageName ?: "-"} dst=${flow.dstIp}:${flow.dstPort} " +
             "proto=${flow.protocol} domain=${flow.domain ?: "-"} sinkhole=$poisoned"
+        if (flow.dstIp in ownAddresses) {
+            out += "result: tunnel own-address -> internal (no route applies)"
+            return out
+        }
         globals.forEachIndexed { i, g ->
             val m = g.matches(flow, poisoned)
             out += "global[$i] entry=${g.entry.id} -> ${if (m) "MATCH (direct)" else reason(g, flow, poisoned)}"

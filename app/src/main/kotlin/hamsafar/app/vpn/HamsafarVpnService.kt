@@ -42,11 +42,14 @@ class HamsafarVpnService : VpnService() {
         private const val ACTION_START = "hamsafar.app.vpn.START"
         private const val ACTION_STOP = "hamsafar.app.vpn.STOP"
 
-        // Outside 10.0.0.0/8 on purpose: the ISP DNS sinkhole (10.10.34.x)
-        // lives in the same old range, and the LAN-bypass exclusion matched
-        // both tunnel internals and sinkhole addresses by accident.
-        const val TUN_ADDRESS = "172.19.0.1"
-        const val FAKE_DNS_ADDRESS = "172.19.0.2"
+        // Documentation range 192.0.2.0/24 (RFC 5737, TEST-NET-1) on purpose:
+        // v0.7.13 used 172.19.0.x, which sits inside the LAN-bypass entry
+        // 172.16.0.0/12, so the engine's own addresses kept matching a
+        // "global-exclusion: lan" rule and depended on the DNS fast path.
+        // 192.0.2.0/24 is covered by no LAN-bypass entry, by no RFC 1918
+        // range, and is disjoint from the fake-IP pool 198.18.0.0/15.
+        const val TUN_ADDRESS = "192.0.2.1"
+        const val FAKE_DNS_ADDRESS = "192.0.2.2"
         const val UPSTREAM_DNS = "8.8.8.8"
         const val UPSTREAM_DNS_FALLBACK = "1.1.1.1"
         const val UPSTREAM_DNS_TERTIARY = "9.9.9.9"

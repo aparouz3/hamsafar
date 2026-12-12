@@ -95,7 +95,7 @@ provider apps move into the global app exclusions. **Export a backup before upgr
   Android may show DNS as unavailable while DoT is enforced by a work profile.
 - **QUIC (UDP 443)** is blocked by default (setting); apps fall back to TCP. Real UDP relay
   through proxies is not implemented.
-- **<｜place▁holder▁no▁682｜>s** pointing at 10.x still work; the tunnel's own addresses are 172.19.0.x so they can
+- **<｜place▁holder▁no▁682｜>s** pointing at 10.x still work; the tunnel's own addresses are 192.0.2.x (RFC 5737 TEST-NET-1), outside every LAN-bypass range, so they can
   never be confused with the ISP sinkhole or a LAN peer.
 
 ## Known limitations

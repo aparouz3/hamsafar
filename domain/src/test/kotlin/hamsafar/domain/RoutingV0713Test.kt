@@ -14,7 +14,7 @@ class RoutingV0713Test {
         dstPort: Int = 443
     ) = FlowInfo(
         protocol = FlowInfo.Protocol.TCP,
-        srcIp = "172.19.0.1", dstIp = dstIp,
+        srcIp = "192.0.2.1", dstIp = dstIp,
         srcPort = 40000, dstPort = dstPort,
         uid = 1000, packageName = pkg, domain = domain
     )

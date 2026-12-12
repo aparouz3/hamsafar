@@ -3,6 +3,31 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.14] — 2026-12-12
+
+### Fixed — load no longer breaks flows (E1)
+- Backpressure instead of drops: `TcpRelay` has a bounded per-flow send buffer plus a shared 4 MB `FlowBudget`; the engine reads the upstream socket only while `writableSpace()` allows it, so a full TUN queue stops the read instead of dropping packets.
+- `WriteQueue` (depth 2048) replaces the lossy queue; `writeLoop` drains in batches with one flush; `emit=false` (queue full) keeps the segment queued and does **not** count as a retransmission.
+- TCP window scaling (RFC 7323): the client's SYN options are passed into the relay at construction, the SYN-ACK carries the scale, and the advertised window grows from 64 KB to ≈8 MB when the client offers it.
+- Retransmission rewritten: RFC 6298 RTO with exponential backoff, a time deadline instead of five quick retries, triple-duplicate-ACK fast retransmit.
+
+### Fixed — DNS-time fake-IP rule (E2/E3)
+- `TunnelRouter.needsFakeIp(name)` replaces the manual `isDirectName` probe: because a DNS query has no uid, any proxy entry that *could* claim the name (app-only, full-include, suffix/keyword) forces a fake answer; only a global domain exclusion or a setup with no proxy keeps the real answer. IP-target entries never force a fake IP (it would break them).
+
+### Fixed — pointless SNI waits (E2)
+- `needsSni()` returns false immediately when the matched route has no domain rule (an app-only include can no longer change), and `SNI_WAIT_MS` is 400 ms (was 1500). Flows with a known domain never wait.
+
+### Fixed — tunnel's own addresses (E4)
+- TUN moved to `192.0.2.1`, fake DNS to `192.0.2.2` (RFC 5737 TEST-NET-1): outside `172.16.0.0/12`, every LAN-bypass range and the fake pool. `TunnelRouter` takes `ownAddresses` and short-circuits them before any rule.
+- `quic block` lines carry the uid/package when resolvable, else `uid=unknown`.
+
+### Observability
+- 30 s stats: `txq=<depth>/2048 txqHighWtr txqFull retx retxCloses budgetUsed=/4194304 kbpsDown kbpsUp`.
+- `flow-close`: added `retransmits=` and `queueDrops=`.
+
+### Tests
+- New pure-JVM tests: 3 MB through a slow TUN writer without loss, a 10 s client stall then resume, a 60 s idle websocket then burst, window-scaling in-flight above 64 KB, no-scale when not offered (all in `TcpRelayFlowControlTest`); DNS-time fake-IP, SNI-skip and own-address rules in `FakeIpDecisionTest`.
+
 ## [0.7.13] — 2026-12-12
 
 ### Added — per-flow observability that can prove a dial worked
@@ -143,7 +168,7 @@ depended on SNI recovery.
   the same fallback and log `poison-fallback` instead of hanging 15 s.
 
 ### Changed
-- TUN address moved to `172.19.0.1/24`, fake DNS to `172.19.0.2` — out of 10.0.0.0/8, so the
+- TUN address moved to `172.19.0.1/24`, fake DNS to `172.19.0.2` — out of 10.0.0.0/8 (v0.7.14 moved them again to `192.0.2.1`/`192.0.2.2`, RFC 5737 TEST-NET-1, outside every LAN-bypass range), so the
   LAN bypass can never touch tunnel internals or the sinkhole again.
 - Direct/proxy dial timeout 15 s → 7 s, with the target and reason in the log.
 - **Block QUIC (UDP 443)** setting, default ON: QUIC is dropped so Chrome/YouTube fall back to

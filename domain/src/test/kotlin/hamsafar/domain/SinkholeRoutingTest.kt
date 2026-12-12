@@ -22,7 +22,7 @@ class SinkholeRoutingTest {
         port: Int = 443
     ) = FlowInfo(
         protocol = FlowInfo.Protocol.TCP,
-        srcIp = "172.19.0.1",
+        srcIp = "192.0.2.1",
         dstIp = ip,
         srcPort = 40000,
         dstPort = port,

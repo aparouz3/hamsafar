@@ -27,8 +27,8 @@ class TcpRelayTest {
         protocol = IpPacket.PROTO_TCP
     )
 
-    private fun clientPacket(seq: Int, ackNum: Int, flags: Int, payload: ByteArray = ByteArray(0)): ByteArray =
-        IpPacket.buildTcp(flow.srcIp, flow.dstIp, flow.srcPort, flow.dstPort, seq, ackNum, flags, 65535, payload)
+    private fun clientPacket(seq: Int, ackNum: Int, flags: Int, payload: ByteArray = ByteArray(0), options: ByteArray? = null): ByteArray =
+        IpPacket.buildTcp(flow.srcIp, flow.dstIp, flow.srcPort, flow.dstPort, seq, ackNum, flags, 65535, payload, options = options)
 
     @Test
     fun synAckAndDataFlow() {

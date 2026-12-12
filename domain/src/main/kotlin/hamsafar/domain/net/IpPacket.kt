@@ -46,12 +46,44 @@ object IpPacket {
         val flags: Int,
         val window: Int,
         val payloadOffset: Int,
-        val payloadLength: Int
+        val payloadLength: Int,
+        /** TCP options bytes (kind/length/value), empty for a plain header. */
+        val options: ByteArray = ByteArray(0)
     ) {
         val syn: Boolean get() = flags and FLAG_SYN != 0
         val fin: Boolean get() = flags and FLAG_FIN != 0
         val rst: Boolean get() = flags and FLAG_RST != 0
         val ack: Boolean get() = flags and FLAG_ACK != 0
+
+        /** Window-scale shift from the SYN options, null when not offered. */
+        fun windowScale(): Int? = windowScaleOf(options)
+
+        companion object {
+            /** Parses a Window Scale option out of raw TCP options bytes. */
+            fun windowScaleOf(options: ByteArray): Int? {
+                var i = 0
+                while (i < options.size) {
+                    when (options[i].toInt() and 0xFF) {
+                        0 -> return null // EOL
+                        1 -> i++ // NOP
+                        3 -> // Window Scale, length 3
+                            return if (i + 2 < options.size && (options[i + 1].toInt() and 0xFF) == 3) {
+                                val v = options[i + 2].toInt() and 0xFF
+                                if (v <= 14) v else null
+                            } else {
+                                null
+                            }
+                        else -> {
+                            if (i + 1 >= options.size) return null
+                            val len = options[i + 1].toInt() and 0xFF
+                            if (len < 2) return null
+                            i += len
+                        }
+                    }
+                }
+                return null
+            }
+        }
     }
 
     class Udp(
@@ -86,6 +118,11 @@ object IpPacket {
         val o = p.payloadOffset
         val dataOff = ((p.buf[o + 12].toInt() and 0xF0) ushr 4) * 4
         if (dataOff < TCP_HEADER_LEN || dataOff > p.payloadLength) return null
+        val options = if (dataOff > TCP_HEADER_LEN) {
+            p.buf.copyOfRange(o + TCP_HEADER_LEN, o + dataOff)
+        } else {
+            ByteArray(0)
+        }
         return Tcp(
             srcPort = u16(p.buf, o),
             dstPort = u16(p.buf, o + 2),
@@ -94,7 +131,8 @@ object IpPacket {
             flags = p.buf[o + 13].toInt() and 0x3F,
             window = u16(p.buf, o + 14),
             payloadOffset = o + dataOff,
-            payloadLength = p.payloadLength - dataOff
+            payloadLength = p.payloadLength - dataOff,
+            options = options
         )
     }
 
@@ -111,7 +149,7 @@ object IpPacket {
         )
     }
 
-    /** Builds a complete IPv4+TCP packet. */
+    /** Builds a complete IPv4+TCP packet. [options] must be a multiple of 4 bytes. */
     fun buildTcp(
         srcIp: String,
         dstIp: String,
@@ -123,9 +161,13 @@ object IpPacket {
         window: Int,
         payload: ByteArray? = null,
         payloadOff: Int = 0,
-        payloadLen: Int = payload?.size ?: 0
+        payloadLen: Int = payload?.size ?: 0,
+        options: ByteArray? = null
     ): ByteArray {
-        val tcpLen = TCP_HEADER_LEN + payloadLen
+        val opts = options ?: ByteArray(0)
+        require(opts.size % 4 == 0) { "TCP options must be 4-byte aligned: ${opts.size}" }
+        val tcpHeaderLen = TCP_HEADER_LEN + opts.size
+        val tcpLen = tcpHeaderLen + payloadLen
         val p = ByteArray(HEADER_LEN + tcpLen)
         writeIpv4Header(p, PROTO_TCP, srcIp, dstIp, tcpLen)
         val o = HEADER_LEN
@@ -133,12 +175,13 @@ object IpPacket {
         put16(p, o + 2, dstPort)
         put32(p, o + 4, seq)
         put32(p, o + 8, ackNum)
-        p[o + 12] = ((TCP_HEADER_LEN / 4) shl 4).toByte()
+        p[o + 12] = ((tcpHeaderLen / 4) shl 4).toByte()
         p[o + 13] = (flags and 0x3F).toByte()
         put16(p, o + 14, window)
         // checksum at o+16 left zero for now
+        if (opts.isNotEmpty()) System.arraycopy(opts, 0, p, o + TCP_HEADER_LEN, opts.size)
         if (payloadLen > 0 && payload != null) {
-            System.arraycopy(payload, payloadOff, p, o + TCP_HEADER_LEN, payloadLen)
+            System.arraycopy(payload, payloadOff, p, o + tcpHeaderLen, payloadLen)
         }
         val csum = transportChecksum(p, PROTO_TCP, srcIp, dstIp, o, tcpLen)
         put16(p, o + 16, csum)

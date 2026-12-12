@@ -209,7 +209,7 @@ the local port is open — the UI says so.
 
 ### Address plan
 
-- TUN address `172.19.0.1/24`, fake DNS server `172.19.0.2` — deliberately **outside
+- TUN address `192.0.2.1/24`, fake DNS server `192.0.2.2` (RFC 5737 TEST-NET-1) — deliberately **outside
   10.0.0.0/8**. v0.7.4 used `10.10.0.1`/`10.10.0.2`, and the Iranian ISP sinkhole
   (`10.10.34.36`) shares that range, which made one bug look like two.
 - Fake pool stays `198.18.0.0/15` (benchmark space): no overlap with the ISP's 10.x
@@ -274,7 +274,7 @@ port 80, and when the ISP poisons with a non-10.x address. v0.7.13 removes that 
 
 - Every **A** answer to the fake resolver is rewritten to a fake IP from `198.18.0.0/15`
   (`FakeDns` keeps domain ↔ fake-IP, LRU-recycled, TTL 3600 s), except names whose decision
-  is DIRECT because of a global exclusion with a domain list (`isDirectName`) — those keep
+  is DIRECT because of a global exclusion with a domain list (`TunnelRouter.needsFakeIp`) — those keep
   real answers so direct traffic resolves by the system resolver as before.
 - **AAAA is always answered empty NOERROR** (every zone, including DIRECT names): the data
   plane is IPv4-only, so apps must not see a real IPv6 answer and stall on `drop IPv6`.
@@ -349,3 +349,43 @@ refuses to route that app's flows to its own proxy (`loop-suspect` → DIRECT). 
 
 The earlier claim "the proxy is dead because Android allows only one VpnService" is wrong for a
 proxy-only client (it never uses VpnService); it was removed from the docs.
+
+## 10. Flow control, window scaling and load behaviour (v0.7.14)
+
+Load used to break flows: a large download filled the TUN write queue, packets were dropped,
+and the relay then killed the flow with `retransmit-limit` (E1 in the v0.7.13 log).
+
+**Backpressure instead of drops.** `TcpRelay` owns a bounded per-flow send buffer
+(`MAX_BUFFERED_BYTES`) and reserves from a shared `FlowBudget` (4 MB for all flows together).
+The engine asks `relay.writableSpace()` before reading the upstream socket and reads at most
+that much, so a fast download simply stops being read; nothing is dropped. `emit()` returning
+false (TUN queue full, `WriteQueue` depth 2048) leaves the segment queued for a later try and
+is **not** counted against the retransmit limit.
+
+**TCP window scaling (RFC 7323).** The relay answers the client's SYN (relay-before-connect),
+so the SYN options are passed into the constructor: when the client offers a window-scale
+option, the SYN-ACK carries the same (shift `WS_SHIFT`), the client's window field is scaled on
+receive, and our advertised window becomes `WINDOW << WS_SHIFT` (64240 × 128 ≈ 8 MB) instead of
+a fixed 64 KB. A scale option seen on a retransmitted SYN is ignored (RFC 7323 §2.2).
+
+**Retransmission.** RTO per RFC 6298 with exponential backoff and a time deadline (seconds,
+not "five quick retries"), plus triple-duplicate-ACK fast retransmit. A flow is closed only when
+the deadline passes with unacknowledged data.
+
+**Observability.** The 30 s stats line gained `txq=<depth>/2048 txqHighWtr txqFull retx
+retxCloses budgetUsed/4194304 kbpsDown kbpsUp`; `flow-close` gained `retransmits=` and
+`queueDrops=`.
+
+**DNS-time decision (E2/E3).** `TunnelRouter.needsFakeIp(name)` decides the fake answer: a name
+gets a fake IP when any **proxy** entry *could* claim it for some app (DNS has no uid, so app and
+port conditions are wildcards; IP-target entries are excluded because a fake IP would break
+them) or when the default action is Proxy; a global domain exclusion or an all-DIRECT setup keeps
+the real answer.
+
+**SNI wait (E2).** `needsSni()` is false as soon as the matched route has no domain rule (an
+app-only include is final), and `SNI_WAIT_MS` dropped to 400 ms; a flow with a known domain never
+waits.
+
+**Own addresses (E4).** TUN `192.0.2.1`, fake DNS `192.0.2.2` — TEST-NET-1, outside every
+LAN-bypass range and outside the fake pool `198.18.0.0/15` — and `TunnelRouter` takes
+`ownAddresses` so no rule (LAN-bypass included) can ever match them.
