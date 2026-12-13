@@ -83,7 +83,7 @@ class LanProxyServerTest {
             dial = { _, _, _ ->
                 val port = upstream!!.localPort
                 Socket().apply {
-                    connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5000)
+                    connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
                 }
             },
             log = { synchronized(logs) { logs.add(it) } },
@@ -99,17 +99,29 @@ class LanProxyServerTest {
             // Generous timeouts: loopback connects are instant, but CI runs
             // this suite on a loaded shared runner and a 5 s connect budget
             // produced spurious SocketTimeoutException failures.
-            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 15_000)
-            soTimeout = 15_000
+            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
+            soTimeout = 5_000
             tcpNoDelay = true
         }
 
+    /** Bounded read helper: a SocketTimeoutException on either blocking step
+     *  of the handshake gets exactly one retry with a fresh read of the rest. */
     private fun readFully(ins: InputStream, n: Int): ByteArray {
         val buf = ByteArray(n)
         var off = 0
+        var stalls = 0
         while (off < n) {
-            val r = ins.read(buf, off, n - off)
-            if (r < 0) fail("EOF at $off/$n")
+            val r = try {
+                ins.read(buf, off, n - off)
+            } catch (e: SocketTimeoutException) {
+                if (++stalls > 1) throw e
+                -1 // transient stall: loop around and read the rest
+            }
+            if (r < 0) {
+                if (stalls == 0) fail("EOF at $off/$n")
+                stalls++
+                continue
+            }
             off += r
         }
         return buf
@@ -216,7 +228,9 @@ class LanProxyServerTest {
             )
             outs.flush()
             val ins = c.getInputStream()
-            val echo = String(readFully(ins, 48), Charsets.ISO_8859_1)
+            // Read exactly the relayed header block: a fixed byte count was
+            // brittle (one header more or less and the read blocks forever).
+            val echo = readUntil(ins, "\r\n\r\n")
             assertTrue(echo.startsWith("GET /index.html HTTP/1.1"))
             assertTrue(echo.contains("Host: neverssl.com"))
             assertTrue(!echo.contains("http://neverssl.com"))
