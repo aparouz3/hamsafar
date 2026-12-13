@@ -25,6 +25,15 @@ fun main(args: Array<String>) {
         print(test.render(checks))
         kotlin.system.exitProcess(if (checks.all { it.pass }) 0 else 1)
     }
+    if (args.contains("--smoke-tun")) {
+        // CI only: proves whether the runner permits a real Wintun adapter.
+        // No routes, no DNS, no address — create, open a session, wait for one
+        // packet for a second, close. Exit 0 means the data plane can start.
+        val ok = runCatching { hamsafar.desktop.win.WintunSmoke.run() }
+            .getOrElse { e -> "FAIL wintun-smoke ${e.javaClass.simpleName}: ${e.message}" }
+        println(ok)
+        kotlin.system.exitProcess(if (ok.startsWith("PASS")) 0 else 1)
+    }
     if (args.contains("--repair")) {
         val runtime = TunnelRuntime(store, logs::log)
         println(runtime.repair())

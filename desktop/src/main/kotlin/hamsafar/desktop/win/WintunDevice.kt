@@ -33,7 +33,9 @@ class WintunDevice private constructor(
 
     @Volatile private var closed = false
     private val sizeRef = IntByReference(0)
-    private var driverVersion: String = ""
+    /** Driver version reported when the adapter was opened ("0.14.1"). */
+    var driverVersion: String = ""
+        private set
 
     override fun read(buf: ByteArray): Int {
         if (closed) return -1
@@ -56,6 +58,32 @@ class WintunDevice private constructor(
                 log("wintun-read err=${WinError.describe(err)}")
                 return -1
             }
+            kernel.WaitForSingleObject(readEvent, WAIT_SLICE_MS)
+        }
+        return -1
+    }
+
+    /**
+     * One bounded read for diagnostics and the CI smoke test: returns the
+     * packet length, 0 for an empty packet, -1 for a closed device or a real
+     * error, and -2 when nothing arrived within [waitForMs].
+     */
+    fun tryRead(buf: ByteArray, waitForMs: Int): Int {
+        val deadline = System.currentTimeMillis() + waitForMs
+        while (!closed) {
+            val packet: Pointer? = lib.WintunReceivePacket(session, sizeRef)
+            if (packet != null) {
+                val len = sizeRef.value
+                lib.WintunReleaseReceivePacket(session, packet)
+                if (len <= 0) return 0
+                return minOf(len, buf.size)
+            }
+            val err = kernel.GetLastError()
+            if (err != ERROR_NO_MORE_ITEMS) {
+                log("wintun-read err=${WinError.describe(err)}")
+                return -1
+            }
+            if (System.currentTimeMillis() >= deadline) return -2
             kernel.WaitForSingleObject(readEvent, WAIT_SLICE_MS)
         }
         return -1
