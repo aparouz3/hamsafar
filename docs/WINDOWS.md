@@ -95,9 +95,14 @@ connect keeps the address; we cannot purge per-process DNS caches.
 ## Socket protection (bypassing the tunnel for our own sockets)
 
 Chosen: **`setsockopt(IP_UNICAST_IF=31, IPPROTO_IP)`** on the native handle of
-the JVM's own `java.net.Socket`/`DatagramSocket`, read reflectively
-(`java.base/java.net` and `java.base/sun.nio.ch` opened via `--add-opens` in
-the jpackage jvmArgs). Value = interface index in **network byte order**
+the JVM's own `java.net.Socket`/`DatagramSocket`, read reflectively. The walk
+is `Socket.impl` → `DelegatingSocketImpl.delegate` → `SocketImpl.fd`, because a
+plain `new Socket()` is a `SocksSocketImpl` whose own inherited `fd` is null;
+the handle itself is `FileDescriptor.fd` (an `int` holding the SOCKET) — on
+Windows JDK 17 `FileDescriptor.handle` stays `-1`. Verified by a CI-only
+`--probe-socket` dump on the windows-latest JDK, not from memory. Required
+`--add-opens`: `java.base/java.net`, `java.base/sun.nio.ch`,
+`java.base/java.io`. Value = interface index in **network byte order**
 (documented; matches clash/mihomo `bind_windows.go`).
 
 Why not create sockets with ws2_32 through JNA: every dial path (DIRECT,
@@ -111,10 +116,11 @@ Failure behaviour: `protect()` returns `false`, the dialer aborts and logs
 `protect fail` once. It never retries in a loop, never silently dials
 unprotected.
 
-*Unverified on hardware*: that the reflective fd extraction works on the
-JVM/Windows combination and that the option actually pins the source
-interface. The startup self-test in `--selftest` reports `protect ok|fail` and
-a loopback probe; see the device-test checklist.
+Status on real Windows (GitHub runner, Windows Server 2025, JDK 17):
+`PASS protected-socket if=14 ok=true protect ok kind=tcp if=14`. That proves
+the reflective handle extraction and the `setsockopt` call succeed. It does
+*not* prove the source interface is pinned while the tunnel is up — that needs
+the device test with routes installed (`docs/DEVICE-TEST-WINDOWS.md`).
 
 ## Process lookup
 
