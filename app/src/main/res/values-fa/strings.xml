@@ -167,14 +167,13 @@
     <string name="global_help">ترافیک مطابق مستقیم می‌رود و به هیچ پروکسی نمی‌رسد.</string>
     <string name="settings_lan_bypass">عبور از شبکهٔ محلی / بازه‌های خصوصی</string>
     <string name="settings_lan_share">اشتراک پروکسی در شبکهٔ محلی</string>
-    <string name="settings_lan_share_hint">گوشی‌ها و لپ‌تاپ‌های هم‌شبکه با Wi-Fi یا هات‌اسپات می‌توانند از این دستگاه به‌عنوان پروکسی SOCKS5/HTTP استفاده کنند. ترافیکشان از همان مسیرها می‌گذرد.</string>
+    <string name="settings_lan_share_hint">گوشی‌ها و لپ‌تاپ‌های هم‌شبکه با Wi-Fi یا هات‌اسپات می‌توانند از این دستگاه به‌عنوان پروکسی SOCKS5/HTTP استفاده کنند. ترافیکشان از همان مسیرها می‌گذرد. فقط آدرس‌های مبدأ خصوصی (شبکهٔ محلی) پذیرفته می‌شوند و مبدأهای عمومی رد می‌شوند.</string>
+    <string name="settings_lan_share_port">کلاینت‌ها با همان پورت پروکسی محلی به این دستگاه وصل می‌شوند: %1$d (SOCKS5 و HTTP).</string>
     <string name="settings_lan_share_enable">اشتراک این دستگاه در شبکهٔ محلی</string>
     <string name="settings_lan_auth">نیاز به نام کاربری و رمز عبور</string>
     <string name="settings_lan_username">نام کاربری</string>
     <string name="settings_lan_password">رمز عبور</string>
     <string name="settings_lan_generate">ساخت خودکار</string>
-    <string name="settings_lan_allow_private">فقط آدرس‌های مبدأ خصوصی/محلی پذیرفته شوند</string>
-    <string name="settings_lan_extra_cidrs">CIDRهای مجاز اضافی</string>
     <string name="settings_backup">پشتیبان‌گیری و بازگردانی</string>
     <string name="settings_backup_hint">همه‌چیز — پروکسی‌ها، مسیرها، استثناها و تنظیمات — را در یک فایل بنویس یا از آن بازگردان.</string>
     <string name="settings_backup_export">خروجی پشتیبان</string>

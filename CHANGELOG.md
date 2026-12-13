@@ -3,6 +3,33 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.17] — 2026-12-13
+
+LAN sharing fixes. The separate LAN port is gone and sharing is
+private-only.
+
+### Changed
+- LAN sharing answers on the same port as the local proxy
+  (`localProxyPort`, default 10800): clients use
+  `http://<phone-ip>:<port>` / `socks5://<phone-ip>:<port>`, apps on the
+  phone keep using `127.0.0.1:<port>`. The LAN listener binds only
+  non-loopback interfaces, so the shared number never collides. Settings
+  no longer shows a LAN port field; changing the local port rebuilds the
+  LAN listener too.
+- Sharing is now private-only with no switch: the "accept only private
+  sources" toggle and the extra-CIDR field are removed, and the server
+  refuses any non-RFC1918/link-local/CGNAT source before the handshake.
+  Old backups that still carry `lanPort`/`lanAllowPrivate`/`lanExtraCidrs`
+  import cleanly; the values are ignored.
+
+### Fixed
+- Connection cap leaked: every rejected client decremented the active
+  counter it never incremented, so after the first rejection the cap
+  stopped biting and further flood clients were admitted. Slots are now
+  released only for admitted connections, and the cap check is
+  increment-then-compare (two simultaneous accepts can no longer both
+  pass a full cap). Regression test: `rejectionsDoNotFreeSlots`.
+
 ## [win-0.1.0] — 2026-12-12
 
 Windows preview (Stage 1). Separate tag series `win-v*`; Android versions are

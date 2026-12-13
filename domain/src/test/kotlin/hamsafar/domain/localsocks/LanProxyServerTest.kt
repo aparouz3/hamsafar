@@ -75,7 +75,7 @@ class LanProxyServerTest {
             port = 0,
             bindAddresses = listOf(InetAddress.getByName("127.0.0.1")),
             ownAddresses = { emptySet() },
-            allowList = LanAllowList(allowPrivate = false, extraCidrs = emptyList()),
+            allowList = LanAllowList(),
             authUser = authUser,
             authPassword = authPassword,
             maxConnections = maxConnections,
@@ -277,6 +277,41 @@ class LanProxyServerTest {
         }
         Thread.sleep(150)
         assertTrue(logs.any { it.contains("reason=limit") })
+    }
+
+    /**
+     * Regression: rejected clients used to decrement the active counter
+     * even though they never incremented it, so every rejection lowered
+     * `active` and the cap stopped biting after the first refusal — the
+     * second flood client was let through while the first still held the
+     * only slot.
+     */
+    @Test(timeout = 45_000)
+    fun rejectionsDoNotFreeSlots() {
+        startUpstream()
+        val port = newServer(maxConnections = 1)
+        val holder = client(port)
+        try {
+            socksGreeting(holder, byteArrayOf(0x00)) // takes the single slot
+            repeat(3) {
+                client(port).use { rejected ->
+                    val r = try {
+                        rejected.getInputStream().read()
+                    } catch (_: SocketTimeoutException) {
+                        -2
+                    }
+                    assertEquals(-1, r) // still closed: slot is genuinely taken
+                }
+            }
+        } finally {
+            holder.close()
+        }
+        Thread.sleep(150)
+        // Once the holder leaves, the freed slot is usable again — proves
+        // the counter did not go negative while it was occupied.
+        client(port).use { next ->
+            assertEquals(0x00, socksGreeting(next, byteArrayOf(0x00)))
+        }
     }
 
     @Test(timeout = 45_000)

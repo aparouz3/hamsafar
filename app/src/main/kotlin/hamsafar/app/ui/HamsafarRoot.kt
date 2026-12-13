@@ -530,10 +530,8 @@ private fun SettingsScreen(
     val portError = stringResource(R.string.settings_local_proxy_invalid)
     val portInvalid = portText.toIntOrNull()?.let { it !in 1024..65535 } ?: true
 
-    var lanPortText by remember(settings.lanPort) { mutableStateOf(settings.lanPort.toString()) }
     var lanUserText by remember(settings.lanUsername) { mutableStateOf(settings.lanUsername) }
     var lanPassText by remember(settings.lanPassword) { mutableStateOf(settings.lanPassword) }
-    var lanCidrsText by remember(settings.lanExtraCidrs) { mutableStateOf(settings.lanExtraCidrs) }
 
     // ---- backup (v3): SAF write/read + passphrase + preview confirmation
     var exportDialog by remember { mutableStateOf(false) }
@@ -903,34 +901,14 @@ private fun SettingsScreen(
                 }
             )
             if (settings.lanShare) {
-                val lanPortInvalid = lanPortText.toIntOrNull()?.let { it !in 1024..65535 } ?: true
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = lanPortText,
-                        onValueChange = { lanPortText = it.filter { c -> c.isDigit() }.take(5) },
-                        label = { Text(stringResource(R.string.proxy_port)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        isError = lanPortInvalid,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Button(
-                        onClick = {
-                            val port = lanPortText.toIntOrNull() ?: return@Button
-                            scope.launch { container.settings.update { it.copy(lanPort = port) } }
-                        },
-                        enabled = !lanPortInvalid && lanPortText.toIntOrNull() != settings.lanPort
-                    ) { Text(stringResource(R.string.action_save)) }
-                }
-                if (lanPortInvalid) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        portError,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                Text(
+                    stringResource(
+                        R.string.settings_lan_share_port,
+                        settings.effectiveLocalProxyPort()
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
                 SwitchRow(
                     label = stringResource(R.string.settings_lan_auth),
                     checked = settings.lanAuth,
@@ -974,29 +952,6 @@ private fun SettingsScreen(
                             }
                         },
                         enabled = lanUserText != settings.lanUsername || lanPassText != settings.lanPassword
-                    ) { Text(stringResource(R.string.action_save)) }
-                }
-                SwitchRow(
-                    label = stringResource(R.string.settings_lan_allow_private),
-                    checked = settings.lanAllowPrivate,
-                    onChange = { v ->
-                        scope.launch { container.settings.update { it.copy(lanAllowPrivate = v) } }
-                    }
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = lanCidrsText,
-                        onValueChange = { lanCidrsText = it },
-                        label = { Text(stringResource(R.string.settings_lan_extra_cidrs)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Button(
-                        onClick = {
-                            scope.launch { container.settings.update { it.copy(lanExtraCidrs = lanCidrsText.trim()) } }
-                        },
-                        enabled = lanCidrsText.trim() != settings.lanExtraCidrs
                     ) { Text(stringResource(R.string.action_save)) }
                 }
                 Spacer(Modifier.height(8.dp))

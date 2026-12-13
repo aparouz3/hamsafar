@@ -96,22 +96,18 @@ data class AppSettings(
      * HTTP-proxy clients from the hotspot/Wi-Fi network and routes their
      * connections through this same route table. Off by default — and a
      * profile saved by v0.7.15 loads with identical behaviour.
+     *
+     * The LAN listener shares [localProxyPort] with the loopback SOCKS5
+     * listener (it binds only non-loopback interfaces, so the port numbers
+     * never collide) — there is intentionally no separate LAN port any
+     * more; profiles saved by v0.7.16 lose only that stale value.
      */
     val lanShare: Boolean = false,
-    /** Port of the LAN listener (both SOCKS5 and HTTP answer on it). */
-    val lanPort: Int = DEFAULT_LAN_PORT,
     /** Username/password auth for LAN clients; on by default. */
     val lanAuth: Boolean = true,
     val lanUsername: String = DEFAULT_LAN_USERNAME,
     /** Random password generated on first enable; empty never authenticates. */
     val lanPassword: String = "",
-    /**
-     * Only accept clients from RFC1918 / link-local / CGNAT sources and the
-     * extra ranges below. Off means any source the listener can reach.
-     */
-    val lanAllowPrivate: Boolean = true,
-    /** Comma/space separated extra CIDRs accepted in addition to private ones. */
-    val lanExtraCidrs: String = "",
     /** 0 = unlimited. */
     val lanMaxConnections: Int = 256,
     /** Close idle client connections after this many seconds; 0 = never. */
@@ -127,19 +123,9 @@ data class AppSettings(
     fun effectiveLocalProxyPort(): Int =
         localProxyPort.takeIf { it in 1024..65535 } ?: DEFAULT_LOCAL_PROXY_PORT
 
-    /** Port clamped to the unprivileged range, for building the listener. */
-    fun effectiveLanPort(): Int =
-        lanPort.takeIf { it in 1024..65535 } ?: DEFAULT_LAN_PORT
-
     /** Effective connection cap; non-positive means unlimited. */
     fun effectiveLanMaxConnections(): Int =
         if (lanMaxConnections > 0) lanMaxConnections else 0
-
-    /** Parsed extra source ranges, robust to user typos. */
-    fun lanExtraCidrList(): List<String> =
-        lanExtraCidrs.split(',', ' ', ';', '\n')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && Cidr.parse(it) != null }
 
     /** Whether auth can succeed at all (password must be non-empty). */
     fun lanAuthActive(): Boolean = lanAuth && lanPassword.isNotEmpty()
@@ -154,8 +140,6 @@ data class AppSettings(
 
     companion object {
         const val DEFAULT_LOCAL_PROXY_PORT = 10800
-        /** LAN listener default; distinct from loopback so the two are easy to tell apart in logs. */
-        const val DEFAULT_LAN_PORT = 10801
         const val DEFAULT_LAN_USERNAME = "shahrah"
 
         val DEFAULT_TEST_URLS: String = listOf(

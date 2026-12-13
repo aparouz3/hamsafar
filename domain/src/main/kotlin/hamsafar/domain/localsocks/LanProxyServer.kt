@@ -18,8 +18,11 @@ import java.util.concurrent.atomic.AtomicLong
  * browser and a shell `curl --proxy` both work against the same port.
  *
  * Binds on every non-loopback IPv4 interface the app hands it (hotspot,
- * Wi-Fi) — never on loopback (the local SOCKS5 server owns that), which
- * also makes the port number shareable with the loopback listener.
+ * Wi-Fi) — never on loopback (the local SOCKS5 server owns that), so the
+ * two listeners deliberately share one port number: LAN clients use
+ * ``<phone-ip>:localProxyPort``, apps on the phone use
+ * ``127.0.0.1:localProxyPort``. Only private (RFC1918/link-local/CGNAT)
+ * sources are accepted; there is no switch to widen that.
  *
  * Security posture, none of it switchable off:
  *  - [ownAddresses] plus 127.0.0.0/8 are refused before any handshake;
@@ -177,22 +180,28 @@ class LanProxyServer(
     private fun handle(client: Socket) {
         val clientIp = client.inetAddress?.hostAddress ?: "?"
         val stat = Client(clientIp, System.currentTimeMillis())
+        var admitted = false
         try {
             client.tcpNoDelay = true
             client.soTimeout = if (idleTimeoutMs > 0) idleTimeoutMs else 0
 
             // Connection cap first: a flood must not even get a handshake.
-            if (maxConnections > 0 && active.get() >= maxConnections) {
-                log("lan-reject client=$clientIp reason=limit active=${active.get()}")
+            // Increment, then compare: check-then-increment let two accepts
+            // in flight both pass a full cap.
+            val now = active.incrementAndGet()
+            if (maxConnections > 0 && now > maxConnections) {
+                active.decrementAndGet()
+                log("lan-reject client=$clientIp reason=limit active=${now - 1}")
                 return
             }
             val reason = rejectReason(clientIp)
             if (reason != null) {
+                active.decrementAndGet()
                 log("lan-reject client=$clientIp reason=$reason")
                 return
             }
 
-            active.incrementAndGet()
+            admitted = true
             clients[clientIp + ":" + client.port] = stat
             log("lan-connect client=$clientIp")
 
@@ -211,8 +220,14 @@ class LanProxyServer(
             // Client vanished mid-handshake; nothing actionable.
         } finally {
             runCatching { client.close() }
-            clients.remove(clientIp + ":" + client.port)
-            active.decrementAndGet()
+            // Decrement only when this connection took a slot. Rejected
+            // clients used to decrement too, driving `active` negative so
+            // the cap stopped being enforced (and the first real client
+            // could be counted out of existence).
+            if (admitted) {
+                clients.remove(clientIp + ":" + client.port)
+                active.decrementAndGet()
+            }
         }
     }
 

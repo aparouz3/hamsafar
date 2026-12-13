@@ -13,9 +13,7 @@ class BackupV3Test {
     private val settings = AppSettings(
         defaultRoute = DefaultRoute.BLOCK,
         killSwitch = true,
-        lanShare = true,
-        lanPort = 9000,
-        lanExtraCidrs = "203.0.113.0/24"
+        lanShare = true
     )
 
     private val proxies = listOf(
@@ -61,9 +59,7 @@ class BackupV3Test {
         assertEquals(2, contents.result.proxies.size)
         assertEquals("secret1", contents.result.proxies[0].password)
         assertEquals(settings, contents.settings)
-        assertEquals("203.0.113.0/24", contents.settings!!.lanExtraCidrs)
         assertTrue(contents.settings!!.lanShare)
-        assertEquals(9000, contents.settings!!.lanPort)
         assertEquals("0.7.16", contents.appVersion)
         assertEquals(3, contents.result.fromVersion)
         assertEquals("p1", contents.result.routes.single().target)

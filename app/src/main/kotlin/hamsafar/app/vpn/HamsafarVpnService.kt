@@ -310,9 +310,12 @@ class HamsafarVpnService : VpnService() {
             }
             return
         }
+        // LAN shares the loopback listener's port (LAN binds only
+        // non-loopback interfaces), so the local proxy port is part of
+        // the config key: changing it must rebuild this listener too.
         val key = listOf(
-            settings.effectiveLanPort(), settings.lanAuthActive(), settings.lanUsername,
-            settings.lanPassword, settings.lanAllowPrivate, settings.lanExtraCidrs,
+            settings.effectiveLocalProxyPort(), settings.lanAuthActive(), settings.lanUsername,
+            settings.lanPassword,
             settings.effectiveLanMaxConnections(), settings.lanIdleTimeoutSec
         ).joinToString("|")
         if (key == lanConfigKey && lanServer?.isRunning() == true) return
@@ -321,10 +324,10 @@ class HamsafarVpnService : VpnService() {
         LanShare.detach()
         val idleSec = settings.lanIdleTimeoutSec.coerceIn(30, 7200)
         val srv = LanProxyServer(
-            port = settings.effectiveLanPort(),
+            port = settings.effectiveLocalProxyPort(),
             bindAddresses = LanShare.bindableAddresses(),
             ownAddresses = { LanShare.ownAddresses() },
-            allowList = LanAllowList(settings.lanAllowPrivate, settings.lanExtraCidrList()),
+            allowList = LanAllowList(),
             authUser = if (settings.lanAuthActive()) settings.lanUsername else null,
             authPassword = if (settings.lanAuthActive()) settings.lanPassword else null,
             maxConnections = settings.effectiveLanMaxConnections(),
@@ -346,7 +349,7 @@ class HamsafarVpnService : VpnService() {
             LanShare.attach(srv)
             tunnelLog(
                 "lan-up port=${srv.boundPort} addrs=${LanShare.addressLabels().joinToString(",")}" +
-                    " auth=${settings.lanAuthActive()} allowPrivate=${settings.lanAllowPrivate}"
+                    " auth=${settings.lanAuthActive()} privateOnly=true"
             )
         } catch (e: Exception) {
             LanShare.noteError(e)

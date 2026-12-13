@@ -169,14 +169,13 @@
     <string name="global_help">Matching traffic goes DIRECT and never reaches a proxy.</string>
     <string name="settings_lan_bypass">Bypass LAN / private ranges</string>
     <string name="settings_lan_share">LAN proxy sharing</string>
-    <string name="settings_lan_share_hint">Phones and laptops on your Wi-Fi or hotspot can use this device as a SOCKS5/HTTP proxy. Their traffic follows the same routes.</string>
+    <string name="settings_lan_share_hint">Phones and laptops on your Wi-Fi or hotspot can use this device as a SOCKS5/HTTP proxy. Their traffic follows the same routes. Only private (LAN) source addresses are accepted; public sources are refused.</string>
+    <string name="settings_lan_share_port">Clients point at this device on the same port as the local proxy: %1$d (SOCKS5 and HTTP).</string>
     <string name="settings_lan_share_enable">Share this device on the local network</string>
     <string name="settings_lan_auth">Require username and password</string>
     <string name="settings_lan_username">Username</string>
     <string name="settings_lan_password">Password</string>
     <string name="settings_lan_generate">Generate</string>
-    <string name="settings_lan_allow_private">Accept only private/LAN source addresses</string>
-    <string name="settings_lan_extra_cidrs">Extra allowed CIDRs</string>
     <string name="settings_backup">Backup and restore</string>
     <string name="settings_backup_hint">Write everything — proxies, routes, exclusions and settings — to one file, or restore from one.</string>
     <string name="settings_backup_export">Export backup</string>

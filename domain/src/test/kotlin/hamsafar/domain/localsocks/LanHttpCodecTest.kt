@@ -117,32 +117,28 @@ class LanHttpCodecTest {
 class LanAllowListTest {
 
     @Test
-    fun privateRangesAllowedByDefault() {
-        val list = LanAllowList(allowPrivate = true, extraCidrs = emptyList())
+    fun privateAndLocalRangesAllowed() {
+        val list = LanAllowList()
         assertTrue(list.allows("192.168.43.7"))
         assertTrue(list.allows("10.0.0.5"))
         assertTrue(list.allows("172.20.10.3"))
         assertTrue(list.allows("100.64.1.2"))
+        assertTrue(list.allows("169.254.10.20"))
+        assertTrue(list.allows("127.0.0.1"))
     }
 
+    /**
+     * Sharing is private-only with no switch: a client whose source is a
+     * public address must be refused even though the listener is reachable
+     * from it (public Wi-Fi, a bridged interface).
+     */
     @Test
-    fun publicAddressRefusedWhenPrivateOnly() {
-        val list = LanAllowList(allowPrivate = true, extraCidrs = emptyList())
+    fun publicAddressesAlwaysRefused() {
+        val list = LanAllowList()
         assertFalse(list.allows("8.8.8.8"))
         assertFalse(list.allows("203.0.113.9"))
-    }
-
-    @Test
-    fun extraCidrIsAccepted() {
-        val list = LanAllowList(allowPrivate = true, extraCidrs = listOf("203.0.113.0/24"))
-        assertTrue(list.allows("203.0.113.9"))
-        assertFalse(list.allows("203.0.114.9"))
-    }
-
-    @Test
-    fun allowPrivateOffMeansAnyReachableSource() {
-        val list = LanAllowList(allowPrivate = false, extraCidrs = emptyList())
-        assertTrue(list.allows("8.8.8.8"))
+        assertFalse(list.allows("172.32.0.1"))
+        assertFalse(list.allows("192.169.0.1"))
     }
 
     @Test
