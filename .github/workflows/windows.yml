@@ -71,6 +71,7 @@ jobs:
           python desktop/tools/make_icon.py desktop/icons
 
       - name: Pure-JVM tests (domain + engine)
+        timeout-minutes: 20
         run: .\gradlew.bat --no-daemon --console=plain --max-workers=2 :domain:test :engine:test
 
       - name: Verify WiX is available
