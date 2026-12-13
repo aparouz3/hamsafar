@@ -33,7 +33,7 @@ class LanProxyServerTest {
 
     /** Echo server: sends back everything it receives, one connection. */
     private fun startUpstream(recordFirstRequest: ((String) -> Unit)? = null): Int {
-        val ss = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        val ss = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         upstream = ss
         Thread({
             runCatching {
@@ -73,7 +73,7 @@ class LanProxyServerTest {
     ): Int {
         val srv = LanProxyServer(
             port = 0,
-            bindAddresses = listOf(InetAddress.getLoopbackAddress()),
+            bindAddresses = listOf(InetAddress.getByName("127.0.0.1")),
             ownAddresses = { emptySet() },
             allowList = LanAllowList(allowPrivate = false, extraCidrs = emptyList()),
             authUser = authUser,
@@ -83,7 +83,7 @@ class LanProxyServerTest {
             dial = { _, _, _ ->
                 val port = upstream!!.localPort
                 Socket().apply {
-                    connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
+                    connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 5_000)
                 }
             },
             log = { synchronized(logs) { logs.add(it) } },
@@ -99,7 +99,7 @@ class LanProxyServerTest {
             // Generous timeouts: loopback connects are instant, but CI runs
             // this suite on a loaded shared runner and a 5 s connect budget
             // produced spurious SocketTimeoutException failures.
-            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 15_000)
+            connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 15_000)
             // No SO_TIMEOUT: reads are bounded by the @Test(timeout) above.
             // A 5 s SO_TIMEOUT turned ordinary CI scheduling stalls into
             // SocketTimeoutException failures.
