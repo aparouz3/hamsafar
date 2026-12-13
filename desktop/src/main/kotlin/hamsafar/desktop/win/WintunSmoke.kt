@@ -23,9 +23,11 @@ object WintunSmoke {
             // request and report whether the ring accepted it. It is addressed
             // to the tunnel host address in the documented candidate /24, so a
             // runner that answers stamps the reply as a second read.
-            val sent = runCatching { dev.write(icmpEcho(), 0, 28); 28 }.getOrElse { -1 }
+            val sendError = runCatching { dev.write(icmpEcho(), 0, 28) }.exceptionOrNull()
+            val sent = if (sendError == null) 28 else -1
             val back = if (sent > 0) dev.tryRead(ByteArray(65536), 1000) else -2
-            "PASS wintun-smoke driver=$v read=$n send=$sent reply=$back ${lines.joinToString("; ")}"
+            val sendNote = sendError?.let { " error=${it.javaClass.simpleName}:${it.message}" } ?: ""
+            "PASS wintun-smoke driver=$v read=$n send=$sent$sendNote reply=$back ${lines.joinToString("; ")}"
         } finally {
             runCatching { dev.close() }
         }
