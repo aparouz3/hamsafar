@@ -30,6 +30,15 @@ class WindowsFlowOwnerResolver(
     private data class UdpEntry(val localAddr: Int, val localPort: Int, val pid: Int)
     private data class CachedPath(val appId: String, val path: String, val atMs: Long)
 
+    @Volatile private var lastTcpError: String? = null
+    @Volatile private var lastUdpError: String? = null
+
+    /** One-line state for the self-test when a lookup comes back unknown. */
+    fun diagnostics(): String =
+        "tcpRows=${tcpTable.values.sumOf { it.size }} udpRows=${udpTable.values.sumOf { it.size }}" +
+            (lastTcpError?.let { " tcpErr=$it" } ?: "") +
+            (lastUdpError?.let { " udpErr=$it" } ?: "")
+
     @Volatile private var tcpTable: Map<Int, List<TcpEntry>> = emptyMap()
     @Volatile private var udpTable: Map<Int, List<UdpEntry>> = emptyMap()
     private val pidCache = java.util.concurrent.ConcurrentHashMap<Int, CachedPath>()
@@ -101,12 +110,19 @@ class WindowsFlowOwnerResolver(
         return runCatching {
             val sizeRef = IntByReference(0)
             var ret = lib.GetExtendedTcpTable(Pointer.NULL, sizeRef, 0, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
-            if (ret != ERROR_INSUFFICIENT_BUFFER) return null
+            if (ret != ERROR_INSUFFICIENT_BUFFER) {
+                lastTcpError = "size pass ret=$ret"
+                return null
+            }
             val needed = sizeRef.value
             if (needed <= 0) return null
             val buf = Memory(needed.toLong())
             ret = lib.GetExtendedTcpTable(buf, sizeRef, 0, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
-            if (ret != 0) return null
+            if (ret != 0) {
+                lastTcpError = "fill ret=$ret"
+                return null
+            }
+            lastTcpError = null
             val count = buf.getInt(0)
             val rows = ArrayList<TcpEntry>(count)
             var offset = 4L
@@ -119,19 +135,26 @@ class WindowsFlowOwnerResolver(
                 offset += stride
             }
             rows
-        }.getOrNull()
+        }.onFailure { lastTcpError = "${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
     }
 
     private fun fetchUdpTable(): List<UdpEntry>? {
         return runCatching {
             val sizeRef = IntByReference(0)
             var ret = lib.GetExtendedUdpTable(Pointer.NULL, sizeRef, 0, AF_INET, UDP_TABLE_OWNER_PID, 0)
-            if (ret != ERROR_INSUFFICIENT_BUFFER) return null
+            if (ret != ERROR_INSUFFICIENT_BUFFER) {
+                lastUdpError = "size pass ret=$ret"
+                return null
+            }
             val needed = sizeRef.value
             if (needed <= 0) return null
             val buf = Memory(needed.toLong())
             ret = lib.GetExtendedUdpTable(buf, sizeRef, 0, AF_INET, UDP_TABLE_OWNER_PID, 0)
-            if (ret != 0) return null
+            if (ret != 0) {
+                lastUdpError = "fill ret=$ret"
+                return null
+            }
+            lastUdpError = null
             val count = buf.getInt(0)
             val rows = ArrayList<UdpEntry>(count)
             var offset = 4L
@@ -144,7 +167,7 @@ class WindowsFlowOwnerResolver(
                 offset += stride
             }
             rows
-        }.getOrNull()
+        }.onFailure { lastUdpError = "${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
     }
 
     private fun pidPath(pid: Int): String? {

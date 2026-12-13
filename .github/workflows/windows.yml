@@ -56,13 +56,16 @@ jobs:
           if (-not $dll) { throw "wintun.dll (amd64) not found in the archive" }
           $dllHash = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLower()
           if ($dllHash -ne $env:WINTUN_DLL_SHA256) { throw "wintun.dll sha256 mismatch: $dllHash" }
-          New-Item -ItemType Directory -Force desktop\appResources | Out-Null
-          Copy-Item $dll.FullName desktop\appResources\wintun.dll
+          # Compose Desktop copies appResourcesRootDir/<platform>/* into the
+          # app image, not files at the root of that directory; windows/ is the
+          # platform subdirectory jpackage understands.
+          New-Item -ItemType Directory -Force desktop\appResources\windows | Out-Null
+          Copy-Item $dll.FullName desktop\appResources\windows\wintun.dll
           $lic = Get-ChildItem wintun-extract -Recurse -Filter LICENSE.txt | Select-Object -First 1
           if (-not $lic) { throw "LICENSE.txt not found in the wintun archive" }
-          Copy-Item $lic.FullName "desktop\appResources\WINTUN-LICENSE.txt"
-          Copy-Item NOTICE "desktop\appResources\NOTICE.txt"
-          Copy-Item LICENSE "desktop\appResources\LICENSE.txt"
+          Copy-Item $lic.FullName "desktop\appResources\windows\WINTUN-LICENSE.txt"
+          Copy-Item NOTICE "desktop\appResources\windows\NOTICE.txt"
+          Copy-Item LICENSE "desktop\appResources\windows\LICENSE.txt"
           Write-Host "wintun.dll verified: $dllHash"
 
       - name: Generate icon

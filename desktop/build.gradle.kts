@@ -37,6 +37,7 @@ compose.desktop {
             "-XX:MaxMetaspaceSize=128m",
             "-XX:+UseSerialGC",
             "--add-opens=java.base/java.net=ALL-UNNAMED",
+            "--add-opens=java.base/java.io=ALL-UNNAMED",
             "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
         )
 

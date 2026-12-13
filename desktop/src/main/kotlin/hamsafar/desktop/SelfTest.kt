@@ -110,7 +110,10 @@ class SelfTest(
                     hamsafar.domain.FlowInfo.Protocol.TCP,
                     "127.0.0.1", it.localPort, "127.0.0.1", it.port
                 )
-                Check("process-lookup", true, "self flow owner appId=${owner.appId ?: "unknown"}")
+                Check(
+                    "process-lookup", owner.appId != null,
+                    "self flow owner appId=${owner.appId ?: "unknown"} ${resolver.diagnostics()}"
+                )
             }
             }
         }
