@@ -360,7 +360,7 @@ class TunnelRuntime(
         connected.set(true)
         currentMode = TunnelMode.SYSTEM_PROXY
         log("engine-start mode=system-proxy port=$port")
-        true
+        return true
     }
 
     // ------------------------------------------------------------- disconnect

@@ -1,6 +1,6 @@
 package hamsafar.desktop
 
-import hamsafar.desktop.win.WindowsPaths
+import hamsafar.desktop.WindowsPaths
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date

@@ -6,7 +6,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import hamsafar.desktop.win.TunnelRuntime
-import hamsafar.desktop.win.WindowsPaths
+import hamsafar.desktop.WindowsPaths
 import java.io.File
 import javax.swing.JOptionPane
 

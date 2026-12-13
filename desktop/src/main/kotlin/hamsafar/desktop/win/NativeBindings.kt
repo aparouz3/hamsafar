@@ -29,7 +29,8 @@ internal object NativeLibs {
     val WS2_32 = "ws2_32"
     val WININET = "wininet"
 
-    fun nativeLoad(name: String): Any? = runCatching { Native.load(name, Any::class.java) }.getOrNull()
+    fun nativeLoad(name: String): Library? =
+        runCatching { Native.load(name, Library::class.java) }.getOrNull()
 }
 
 /** `GUID` from `guiddef.h`: 16 bytes, 4/2/2/8. */
@@ -72,6 +73,9 @@ class NetLuid : Structure() {
  */
 @Structure.FieldOrder("state", "localAddr", "localPort", "remoteAddr", "remotePort", "pid")
 class MibTcpRowOwnerPid : Structure() {
+    /** Reads a row that already lives inside the table buffer at [p]. */
+    constructor(p: Pointer) : super(p)
+
     @JvmField var state: Int = 0
     @JvmField var localAddr: Int = 0
     @JvmField var localPort: Int = 0
@@ -82,6 +86,8 @@ class MibTcpRowOwnerPid : Structure() {
 
 @Structure.FieldOrder("localAddr", "localPort", "pid")
 class MibUdpRowOwnerPid : Structure() {
+    constructor(p: Pointer) : super(p)
+
     @JvmField var localAddr: Int = 0
     @JvmField var localPort: Int = 0
     @JvmField var pid: Int = 0

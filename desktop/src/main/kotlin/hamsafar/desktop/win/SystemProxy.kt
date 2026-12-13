@@ -1,7 +1,5 @@
 package hamsafar.desktop.win
 
-import com.sun.jna.Native
-import java.io.File
 
 /**
  * Per-user WinINet proxy state. Values live in the documented registry key
@@ -96,40 +94,5 @@ class SystemProxy(private val runner: CommandRunner = ProcessRunner()) {
             }
             return map
         }
-    }
-}
-
-/** Relaunching the app elevated (ShellExecuteW "runas") for TUN mode. */
-object Elevation {
-
-    fun isAdmin(): Boolean {
-        if (!NativeLibs.isWindows) return false
-        return runCatching {
-            val lib = Native.load("shell32", Shell32Lib::class.java)
-            lib.IsUserAnAdmin() != 0
-        }.getOrDefault(false)
-    }
-
-    /**
-     * Relaunches the current image elevated, forwarding the arguments. Returns
-     * false when the user cancels the UAC prompt (ShellExecute returns <= 32).
-     * The caller quits after a successful relaunch.
-     */
-    fun relaunchElevated(extraArgs: List<String>): Boolean {
-        if (!NativeLibs.isWindows) return false
-        val exe = ProcessHandle.current().info().command().orElse(null) ?: return false
-        val args = extraArgs.joinToString(" ")
-        return runCatching {
-            val lib = Native.load("shell32", Shell32Lib::class.java)
-            val result = lib.ShellExecuteW(
-                null,
-                com.sun.jna.WString("runas"),
-                com.sun.jna.WString(exe),
-                com.sun.jna.WString(args),
-                com.sun.jna.WString(File(exe).parent ?: ""),
-                1
-            )
-            result != null && com.sun.jna.Pointer.nativeValue(result) > 32
-        }.getOrDefault(false)
     }
 }

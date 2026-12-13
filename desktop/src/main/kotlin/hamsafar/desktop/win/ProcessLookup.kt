@@ -30,8 +30,8 @@ class WindowsFlowOwnerResolver(
     private data class UdpEntry(val localAddr: Int, val localPort: Int, val pid: Int)
     private data class CachedPath(val appId: String, val path: String, val atMs: Long)
 
-    @Volatile private var tcpTable: LinkedHashMap<Int, List<TcpEntry>> = linkedMapOf()
-    @Volatile private var udpTable: LinkedHashMap<Int, List<UdpEntry>> = linkedMapOf()
+    @Volatile private var tcpTable: Map<Int, List<TcpEntry>> = emptyMap()
+    @Volatile private var udpTable: Map<Int, List<UdpEntry>> = emptyMap()
     private val pidCache = java.util.concurrent.ConcurrentHashMap<Int, CachedPath>()
     private val lastRefreshMs = AtomicLong(0)
     private val refreshGate = Any()
