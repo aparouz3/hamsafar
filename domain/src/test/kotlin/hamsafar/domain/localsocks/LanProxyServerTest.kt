@@ -99,29 +99,21 @@ class LanProxyServerTest {
             // Generous timeouts: loopback connects are instant, but CI runs
             // this suite on a loaded shared runner and a 5 s connect budget
             // produced spurious SocketTimeoutException failures.
-            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
-            soTimeout = 5_000
+            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 15_000)
+            // No SO_TIMEOUT: reads are bounded by the @Test(timeout) above.
+            // A 5 s SO_TIMEOUT turned ordinary CI scheduling stalls into
+            // SocketTimeoutException failures.
+            soTimeout = 0
             tcpNoDelay = true
         }
 
-    /** Bounded read helper: a SocketTimeoutException on either blocking step
-     *  of the handshake gets exactly one retry with a fresh read of the rest. */
+    /** Read exactly n bytes (bounded by the @Test(timeout) above). */
     private fun readFully(ins: InputStream, n: Int): ByteArray {
         val buf = ByteArray(n)
         var off = 0
-        var stalls = 0
         while (off < n) {
-            val r = try {
-                ins.read(buf, off, n - off)
-            } catch (e: SocketTimeoutException) {
-                if (++stalls > 1) throw e
-                -1 // transient stall: loop around and read the rest
-            }
-            if (r < 0) {
-                if (stalls == 0) fail("EOF at $off/$n")
-                stalls++
-                continue
-            }
+            val r = ins.read(buf, off, n - off)
+            if (r < 0) fail("EOF at $off/$n")
             off += r
         }
         return buf
@@ -147,7 +139,7 @@ class LanProxyServerTest {
         return reply[1].toInt() and 0xFF
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun socks5NoAuthConnectRelaysBytes() {
         startUpstream()
         val port = newServer()
@@ -161,7 +153,7 @@ class LanProxyServerTest {
         }
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun socks5AuthRejectsWrongPassword() {
         startUpstream()
         val logs = mutableListOf<String>()
@@ -180,7 +172,7 @@ class LanProxyServerTest {
         assertTrue(logs.any { it.startsWith("lan-auth-fail") })
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun socks5AuthAcceptsAndRefusesNoAuthClients() {
         startUpstream()
         val port = newServer(authUser = "u", authPassword = "p")
@@ -199,7 +191,7 @@ class LanProxyServerTest {
         }
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun httpConnectTunnels() {
         startUpstream()
         val port = newServer()
@@ -216,7 +208,7 @@ class LanProxyServerTest {
         }
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun plainHttpIsRewrittenToOriginForm() {
         var firstRequest: String? = null
         startUpstream { firstRequest = it }
@@ -239,7 +231,7 @@ class LanProxyServerTest {
         assertTrue(firstRequest != null && firstRequest!!.startsWith("GET /index.html"))
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun httpRequiresAuthWhenConfigured() {
         startUpstream()
         val port = newServer(authUser = "u", authPassword = "p")
@@ -264,7 +256,7 @@ class LanProxyServerTest {
         }
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun connectionLimitRefusesExtraClients() {
         startUpstream()
         val logs = mutableListOf<String>()
@@ -287,7 +279,7 @@ class LanProxyServerTest {
         assertTrue(logs.any { it.contains("reason=limit") })
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun idleConnectionIsClosed() {
         startUpstream()
         val port = newServer(idleTimeoutMs = 300)
