@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 env:
-  GRADLE_OPTS: "-Xmx2g -XX:MaxMetaspaceSize=768m"
+  GRADLE_OPTS: "-Xmx2g -XX:MaxMetaspaceSize=768m -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000"
   WINTUN_VERSION: "0.14.1"
   WINTUN_ZIP_SHA256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
   WINTUN_DLL_SHA256: "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
@@ -71,7 +71,7 @@ jobs:
           python desktop/tools/make_icon.py desktop/icons
 
       - name: Pure-JVM tests (domain + engine)
-        run: ./gradlew --no-daemon --max-workers=2 :domain:test :engine:test
+        run: .\gradlew.bat --no-daemon --console=plain --max-workers=2 :domain:test :engine:test
 
       - name: Verify WiX is available
         shell: pwsh
@@ -86,7 +86,7 @@ jobs:
           candle.exe -? 2>&1 | Select-Object -First 1
 
       - name: Package MSI and app image
-        run: ./gradlew --no-daemon --max-workers=2 :desktop:packageMsi :desktop:createDistributable
+        run: .\gradlew.bat --no-daemon --console=plain --max-workers=2 :desktop:packageMsi :desktop:createDistributable
 
       - name: Portable ZIP + checksums
         shell: pwsh
