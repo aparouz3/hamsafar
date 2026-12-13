@@ -100,10 +100,14 @@ jobs:
           $msi = Get-ChildItem "desktop\build\compose\binaries\main\msi" -Filter *.msi | Select-Object -First 1
           if (-not $msi) { throw "msi not found" }
           Copy-Item $msi.FullName "dist\Shahrah-win-x64.msi"
-          Get-ChildItem dist | ForEach-Object {
+          # The file list is captured BEFORE the sums file exists, otherwise
+          # Get-ChildItem enumerates SHA256SUMS while it is being written.
+          $sums = @()
+          Get-ChildItem dist -File | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          } | Out-File -Encoding ascii dist\SHA256SUMS
+            $sums += "$h  $($_.Name)"
+          }
+          $sums | Out-File -Encoding ascii dist\SHA256SUMS
           Get-Content dist\SHA256SUMS
 
       - name: Self-test on the runner (informational)
@@ -141,10 +145,12 @@ jobs:
           $v = "${{ steps.version.outputs.value }}"
           Move-Item dist/Shahrah-win-x64.msi "dist/Shahrah-win-v$v-x64.msi"
           Move-Item dist/Shahrah-win-x64-portable.zip "dist/Shahrah-win-v$v-x64-portable.zip"
-          Get-ChildItem dist | ForEach-Object {
+          $sums = @()
+          Get-ChildItem dist -File | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          } | Out-File -Encoding ascii dist/SHA256SUMS
+            $sums += "$h  $($_.Name)"
+          }
+          $sums | Out-File -Encoding ascii dist/SHA256SUMS
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/win-v')
