@@ -44,14 +44,15 @@ object WintunSmoke {
         // src 203.0.113.2, dst 203.0.113.1
         p[12] = 203.toByte(); p[13] = 0; p[14] = 113; p[15] = 2
         p[16] = 203.toByte(); p[17] = 0; p[18] = 113; p[19] = 1
-        checksum(p, 0, 20)
+        checksum(p, 0, 20, 10)
         p[20] = 8 // echo request
         p[24] = 0x51; p[25] = 0x41; p[26] = 0x52; p[27] = 0x54
-        checksum(p, 20, 8)
+        checksum(p, 20, 8, 2)
         return p
     }
 
-    private fun checksum(p: ByteArray, off: Int, len: Int) {
+    /** Checksum field sits [sumOffset] bytes into the header being summed. */
+    private fun checksum(p: ByteArray, off: Int, len: Int, sumOffset: Int) {
         var sum = 0
         var i = off
         while (i < off + len) {
@@ -60,7 +61,7 @@ object WintunSmoke {
         }
         while (sum shr 16 != 0) sum = (sum and 0xffff) + (sum shr 16)
         val c = sum.inv() and 0xffff
-        p[off + 10] = (c shr 8).toByte()
-        p[off + 11] = c.toByte()
+        p[off + sumOffset] = (c shr 8).toByte()
+        p[off + sumOffset + 1] = c.toByte()
     }
 }
