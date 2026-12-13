@@ -135,7 +135,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = "${{ github.ref_name }}".Substring(6)
+          $v = "${{ github.ref_name }}".Substring(5)
           "value=$v" | Out-File -Append $env:GITHUB_OUTPUT
 
       - name: Rename for release
