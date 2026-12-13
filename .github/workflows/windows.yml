@@ -72,7 +72,7 @@ jobs:
 
       - name: Pure-JVM tests (domain + engine)
         timeout-minutes: 20
-        run: .\gradlew.bat --no-daemon --console=plain --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=768m -XX:+UseSerialGC" "-Pkotlin.compiler.execution.strategy=in-process" "-Pkotlin.incremental=false" :domain:test :engine:test
+        run: .\gradlew.bat --no-daemon --console=plain --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=768m -XX:+UseSerialGC" "-Pkotlin.compiler.execution.strategy=in-process" "-Pkotlin.incremental=false" :domain:test :engine:test :desktop:test
 
       - name: Verify WiX is available
         shell: pwsh

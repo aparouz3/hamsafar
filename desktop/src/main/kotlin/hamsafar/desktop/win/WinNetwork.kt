@@ -144,7 +144,17 @@ class NetshNetwork(private val runner: CommandRunner = ProcessRunner()) : WinNet
 
     companion object {
         private val IFACE_LINE = Regex("""^\s*(\d+)\s+(\d+)\s+(\d+)\s+(connected|disconnected|[\w ]+)\s+(.+)$""")
-        private val ROUTE_LINE = Regex("""^\s*(\S+/\d+)\s+(\d+)\s+(\d+)\s*$""")
+        /**
+         * `netsh interface ipv4 show route level=normal` prints
+         * `Publish  Type  Met  Prefix  Idx  Gateway/Interface Name` and then
+         * lines such as
+         * `           No    Manual  256  0.0.0.0/0  25  192.168.1.1  14`,
+         * or with `On-link` in the gateway column. Prefix, interface index and
+         * metric are the first two integers after the prefix; everything after
+         * the metric is ignored so both layouts parse.
+         */
+        private val ROUTE_LINE =
+            Regex("""^\s*\S+\s+\S+\s+(\d+)\s+(\S+/\d+)\s+(\d+)\s+\S+.*$""")
 
         fun parseInterfaces(text: String): List<WinInterface> {
             val out = ArrayList<WinInterface>()
@@ -164,9 +174,9 @@ class NetshNetwork(private val runner: CommandRunner = ProcessRunner()) : WinNet
             val out = ArrayList<WinRoute>()
             for (line in text.lines()) {
                 val m = ROUTE_LINE.find(line) ?: continue
-                val prefix = m.groupValues[1]
-                val ifIdx = m.groupValues[2].toIntOrNull() ?: continue
-                val metric = m.groupValues[3].toIntOrNull() ?: 0
+                val metric = m.groupValues[1].toIntOrNull() ?: 0
+                val prefix = m.groupValues[2]
+                val ifIdx = m.groupValues[3].toIntOrNull() ?: continue
                 out += WinRoute(prefix, ifIdx, metric)
             }
             return out

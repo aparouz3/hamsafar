@@ -40,8 +40,17 @@ class SelfTest(
             Check("elevation", true, "admin=$admin (TUN needs true, system-proxy works with false)")
         }
         out += check("wintun-dll") {
-            val version = WintunDevice.driverVersion()
-            Check("wintun-dll", version != null, "driver version=$version")
+            val st = WintunDevice.dllState()
+            val detail = buildString {
+                append("dll=")
+                append(st.dllPath ?: "not next to the exe (PATH fallback)")
+                append(" driver=")
+                append(st.driverVersion ?: "not running yet (version is 0 until the first adapter)")
+                if (st.error != null) append(" error=").append(st.error)
+            }
+            // A loadable DLL is what Connect needs; version 0 before the first
+            // adapter is expected, so it is not a failure.
+            Check("wintun-dll", st.error == null && (st.dllPath != null || st.driverVersion != null), detail)
         }
         out += check("interfaces") {
             val ifs = net.interfaces()
@@ -49,7 +58,8 @@ class SelfTest(
         }
         out += check("routes") {
             val routes = net.routes()
-            Check("routes", routes.isNotEmpty(), "count=${routes.size}")
+            val sample = routes.take(3).joinToString(" ") { "${it.prefix}@${it.ifIndex}m${it.metric}" }
+            Check("routes", routes.isNotEmpty(), "count=${routes.size} sample=$sample")
         }
         out += check("tunnel-subnet") {
             val pick = hamsafar.engine.win.TunnelSubnet.pick(
@@ -72,27 +82,36 @@ class SelfTest(
         }
         out += check("protected-socket") {
             // Without a running tunnel this only proves the option call works.
-            val idx = net.interfaces().firstOrNull { it.up }?.index ?: -1
+            // Loopback (index 1) rejects IP_UNICAST_IF; use a real adapter.
+            val idx = net.interfaces().firstOrNull { it.up && it.index > 1 }?.index ?: -1
             if (idx <= 0) {
                 Check("protected-socket", false, "no up interface")
             } else {
                 Socket().use { socket ->
                     socket.bind(InetSocketAddress(0))
-                    val ok = hamsafar.desktop.win.WindowsSocketProtector({ idx }) { }.protect(socket)
-                    Check("protected-socket", ok, "setsockopt IP_UNICAST_IF if=$idx ok=$ok")
+                    val logs = ArrayList<String>()
+                    val ok = hamsafar.desktop.win.WindowsSocketProtector({ idx }, { logs += it }).protect(socket)
+                    Check(
+                        "protected-socket", ok,
+                        "if=$idx ok=$ok ${logs.joinToString("; ")}"
+                    )
                 }
             }
         }
         out += check("process-lookup") {
             val resolver = hamsafar.desktop.win.WindowsFlowOwnerResolver()
+            // Our own listener: the lookup needs a live local flow, and in CI
+            // nothing else is guaranteed to listen on a known port.
+            java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { listener ->
             val s = Socket()
             s.use {
-                it.connect(InetSocketAddress("127.0.0.1", servicePort()), 800)
+                it.connect(InetSocketAddress("127.0.0.1", listener.localPort), 800)
                 val owner = resolver.resolve(
                     hamsafar.domain.FlowInfo.Protocol.TCP,
                     "127.0.0.1", it.localPort, "127.0.0.1", it.port
                 )
                 Check("process-lookup", true, "self flow owner appId=${owner.appId ?: "unknown"}")
+            }
             }
         }
         out += check("journal") {
@@ -110,7 +129,6 @@ class SelfTest(
         return out
     }
 
-    private fun servicePort(): Int = store.data.desktop.systemProxyPort.coerceIn(1024, 65535)
 
     private inline fun check(name: String, body: () -> Check): Check = try {
         body()

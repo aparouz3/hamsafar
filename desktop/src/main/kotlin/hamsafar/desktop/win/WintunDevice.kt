@@ -106,25 +106,47 @@ class WintunDevice private constructor(
          * "wintun" (works when the DLL was installed system-wide).
          */
         private fun loadWintun(): WintunLib {
-            val exeDir = runCatching {
-                File(ProcessHandle.current().info().command().orElse("")).parentFile
-            }.getOrNull()
-            val candidates = listOfNotNull(
-                exeDir?.let { File(it, "wintun.dll") },
-                System.getProperty("jna.library.path")?.let { File(it, "wintun.dll") },
-                File("wintun.dll").absoluteFile
-            )
-            for (c in candidates) {
+            for (c in candidateFiles()) {
                 if (c.isFile) return Native.load(c.absolutePath, WintunLib::class.java)
             }
             return Native.load(NativeLibs.WINTUN, WintunLib::class.java)
         }
 
         fun driverVersion(): String? = runCatching {
-            val lib = loadWintun()
-            val v = lib.WintunGetRunningDriverVersion()
+            val v = loadWintun().WintunGetRunningDriverVersion()
             if (v == 0) null else "${(v ushr 16) and 0xFFFF}.${(v ushr 8) and 0xFF}.${v and 0xFF}"
         }.getOrNull()
+
+        /**
+         * What the self-test needs: whether the DLL could be loaded at all
+         * (the answer that matters before Connect), where it came from, and
+         * the driver version once the driver is actually running. The version
+         * is 0 while no Shahrah adapter has ever started, which is normal on a
+         * fresh machine and must not be reported as a missing DLL.
+         */
+        data class DllState(val dllPath: String?, val driverVersion: String?, val error: String?)
+
+        fun dllState(): DllState = try {
+            val v = loadWintun().WintunGetRunningDriverVersion()
+            val pretty = if (v == 0) null else "${(v ushr 16) and 0xFFFF}.${(v ushr 8) and 0xFF}.${v and 0xFF}"
+            DllState(dllPath()?.absolutePath, pretty, null)
+        } catch (e: Throwable) {
+            DllState(dllPath()?.absolutePath, null, "${e.javaClass.simpleName}: ${e.message}")
+        }
+
+        /** First existing candidate file; null means the loader fell back to PATH. */
+        fun dllPath(): File? = candidateFiles().firstOrNull { it.isFile }
+
+        private fun candidateFiles(): List<File> {
+            val exeDir = runCatching {
+                File(ProcessHandle.current().info().command().orElse("")).parentFile
+            }.getOrNull()
+            return listOfNotNull(
+                exeDir?.let { File(it, "wintun.dll") },
+                System.getProperty("jna.library.path")?.let { File(it, "wintun.dll") },
+                File("wintun.dll").absoluteFile
+            )
+        }
 
         fun create(log: (String) -> Unit): WintunDevice {
             val lib = loadWintun()
