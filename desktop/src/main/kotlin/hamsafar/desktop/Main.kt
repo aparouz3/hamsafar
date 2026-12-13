@@ -25,6 +25,10 @@ fun main(args: Array<String>) {
         print(test.render(checks))
         kotlin.system.exitProcess(if (checks.all { it.pass }) 0 else 1)
     }
+    if (args.contains("--probe-socket")) {
+        println(hamsafar.desktop.win.SocketProbe.run())
+        kotlin.system.exitProcess(0)
+    }
     if (args.contains("--smoke-tun")) {
         // CI only: proves whether the runner permits a real Wintun adapter.
         // No routes, no DNS, no address — create, open a session, wait for one

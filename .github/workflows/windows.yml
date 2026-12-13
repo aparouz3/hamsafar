@@ -202,5 +202,6 @@ jobs:
           $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
           Write-Host "runner admin: $admin"
           & $exe.FullName --selftest 2>&1 | Tee-Object -FilePath smoke-selftest.txt
+          & $exe.FullName --probe-socket 2>&1 | Tee-Object -FilePath socket-probe.txt
           & $exe.FullName --smoke-tun 2>&1 | Tee-Object -FilePath smoke-tun.txt
           Write-Host "exit code of --smoke-tun: $LASTEXITCODE"
