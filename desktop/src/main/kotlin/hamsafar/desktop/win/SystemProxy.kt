@@ -1,5 +1,7 @@
 package hamsafar.desktop.win
 
+import com.sun.jna.Native
+
 
 /**
  * Per-user WinINet proxy state. Values live in the documented registry key

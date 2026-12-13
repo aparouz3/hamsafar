@@ -72,9 +72,7 @@ class NetLuid : Structure() {
  * 16 bits of the DWORD in network byte order (see GetExtendedTcpTable docs).
  */
 @Structure.FieldOrder("state", "localAddr", "localPort", "remoteAddr", "remotePort", "pid")
-class MibTcpRowOwnerPid : Structure() {
-    /** Reads a row that already lives inside the table buffer at [p]. */
-    constructor(p: Pointer) : super(p)
+class MibTcpRowOwnerPid(p: Pointer? = null) : Structure(p) {
 
     @JvmField var state: Int = 0
     @JvmField var localAddr: Int = 0
@@ -85,8 +83,7 @@ class MibTcpRowOwnerPid : Structure() {
 }
 
 @Structure.FieldOrder("localAddr", "localPort", "pid")
-class MibUdpRowOwnerPid : Structure() {
-    constructor(p: Pointer) : super(p)
+class MibUdpRowOwnerPid(p: Pointer? = null) : Structure(p) {
 
     @JvmField var localAddr: Int = 0
     @JvmField var localPort: Int = 0
