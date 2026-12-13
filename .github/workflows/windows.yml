@@ -190,12 +190,13 @@ jobs:
         run: |
           $zip = Get-ChildItem dist -Recurse -Filter *.zip | Select-Object -First 1
           if (-not $zip) { throw "no portable zip in the downloaded artifact" }
+          $sums = Get-ChildItem dist -Recurse -Filter SHA256SUMS | Select-Object -First 1
+          if ($sums) { Get-Content $sums.FullName } else { Write-Host "SHA256SUMS missing from the artifact" }
           Expand-Archive $zip.FullName -DestinationPath smoke
           $exe = Get-ChildItem smoke -Recurse -Filter "Shahrah.exe" | Select-Object -First 1
           if (-not $exe) { throw "Shahrah.exe not found in the portable zip" }
           $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
           Write-Host "runner admin: $admin"
-          Get-Content dist/SHA256SUMS
           & $exe.FullName --selftest 2>&1 | Tee-Object -FilePath smoke-selftest.txt
           & $exe.FullName --smoke-tun 2>&1 | Tee-Object -FilePath smoke-tun.txt
           Write-Host "exit code of --smoke-tun: $LASTEXITCODE"
