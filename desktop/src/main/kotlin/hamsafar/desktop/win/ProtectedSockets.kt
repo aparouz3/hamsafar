@@ -43,7 +43,7 @@ class WindowsSocketProtector(
         return try {
             val handle = socketHandle(target)
             if (handle == null || handle <= 0L) {
-                log("protect fail kind=$kind reason=no-native-handle")
+                log("protect fail kind=$kind reason=no-native-handle (${describeHandle(target)})")
                 return false
             }
             val lib: Ws2_32Lib = Native.load(NativeLibs.WS2_32, Ws2_32Lib::class.java)
@@ -93,6 +93,50 @@ class WindowsSocketProtector(
         fun socketHandle(target: Any): Long? {
             val fd = fileDescriptorOf(target) ?: return null
             return handleOf(fd)
+        }
+
+        /** Human-readable account of where the reflective walk stopped. */
+        fun describeHandle(target: Any): String {
+            var cls: Class<*>? = target.javaClass
+            while (cls != null) {
+                val implField = runCatching { cls.getDeclaredField("impl") }.getOrNull()
+                if (implField != null) {
+                    val impl = runCatching {
+                        implField.isAccessible = true
+                        implField.get(target)
+                    }.getOrElse { return "impl field not accessible: ${it.javaClass.simpleName}" }
+                        ?: return "impl is null"
+                    var implCls: Class<*>? = impl.javaClass
+                    while (implCls != null && implCls != Any::class.java) {
+                        val fdField = runCatching { implCls.getDeclaredField("fd") }.getOrNull()
+                        if (fdField != null) {
+                            val fd = runCatching {
+                                fdField.isAccessible = true
+                                fdField.get(impl)
+                            }.getOrElse { return "fd field not accessible: ${it.javaClass.simpleName}" }
+                                ?: return "fd is null"
+                            return "fd found: ${describeFd(fd as FileDescriptor)}"
+                        }
+                        implCls = implCls.superclass
+                    }
+                    return "no fd field in ${impl.javaClass.name} hierarchy"
+                }
+                cls = cls.superclass
+            }
+            return "no impl field in ${target.javaClass.name} hierarchy"
+        }
+
+        private fun describeFd(fd: FileDescriptor): String {
+            for (name in listOf("handle", "fdVal", "fd")) {
+                val field = runCatching { FileDescriptor::class.java.getDeclaredField(name) }.getOrNull()
+                    ?: continue
+                val value = runCatching {
+                    field.isAccessible = true
+                    field.get(fd)
+                }.getOrElse { return "$name not accessible" }
+                return "$name=$value"
+            }
+            return "no handle/fdVal/fd field"
         }
 
         private fun fileDescriptorOf(target: Any): FileDescriptor? {

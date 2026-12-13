@@ -109,7 +109,7 @@ class WindowsFlowOwnerResolver(
     private fun fetchTcpTable(): List<TcpEntry>? {
         return runCatching {
             val sizeRef = IntByReference(0)
-            var ret = lib.GetExtendedTcpTable(Pointer.NULL, sizeRef, 0, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
+            var ret = lib.GetExtendedTcpTable(null, sizeRef, 0, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
             if (ret != ERROR_INSUFFICIENT_BUFFER) {
                 lastTcpError = "size pass ret=$ret"
                 return null
@@ -141,7 +141,7 @@ class WindowsFlowOwnerResolver(
     private fun fetchUdpTable(): List<UdpEntry>? {
         return runCatching {
             val sizeRef = IntByReference(0)
-            var ret = lib.GetExtendedUdpTable(Pointer.NULL, sizeRef, 0, AF_INET, UDP_TABLE_OWNER_PID, 0)
+            var ret = lib.GetExtendedUdpTable(null, sizeRef, 0, AF_INET, UDP_TABLE_OWNER_PID, 0)
             if (ret != ERROR_INSUFFICIENT_BUFFER) {
                 lastUdpError = "size pass ret=$ret"
                 return null
@@ -184,7 +184,10 @@ class WindowsFlowOwnerResolver(
 
     private fun queryProcessPath(pid: Int): String? {
         return runCatching {
-            val handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) ?: return null
+            val handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) ?: run {
+                lastTcpError = "OpenProcess pid=$pid err=${WinError.describe(kernel.GetLastError())}"
+                return null
+            }
             if (handle == Pointer.NULL) return null
             try {
                 val sizeRef = IntByReference(PATH_CHARS)

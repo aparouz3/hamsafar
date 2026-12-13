@@ -162,6 +162,41 @@ class WintunDevice private constructor(
             DllState(dllPath()?.absolutePath, null, "${e.javaClass.simpleName}: ${e.message}")
         }
 
+        /**
+         * The DLL is shipped as a jar resource (the packaging step only accepts
+         * files inside the Compose appResources platform directories) and
+         * unpacked to %LOCALAPPDATA%\Shahrah\bin on first use, together with
+         * the notices the Wintun licence requires to travel with the binary.
+         * Loading from an absolute path keeps the app directory out of PATH.
+         */
+        private fun extractBundledDll(): File? {
+            val base = System.getenv("LOCALAPPDATA") ?: System.getProperty("java.io.tmpdir")
+            val dir = File(base, "Shahrah" + File.separator + "bin")
+            val target = File(dir, "wintun.dll")
+            return try {
+                val bytes = WintunDevice::class.java.classLoader
+                    .getResourceAsStream("win/wintun.dll")?.use { it.readBytes() }
+                    ?: return null
+                if (!dir.isDirectory && !dir.mkdirs()) return null
+                if (!target.isFile || target.length() != bytes.size.toLong()) {
+                    val tmp = File(dir, "wintun.dll.tmp")
+                    tmp.writeBytes(bytes)
+                    if (target.exists() && !target.delete()) return target
+                    if (!tmp.renameTo(target)) return target
+                }
+                for (name in listOf("NOTICE.txt", "WINTUN-LICENSE.txt")) {
+                    val out = File(dir, name)
+                    if (!out.isFile) {
+                        WintunDevice::class.java.classLoader
+                            .getResourceAsStream("win/" + name)?.use { out.writeBytes(it.readBytes()) }
+                    }
+                }
+                target.takeIf { it.isFile }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
         /** First existing candidate file; null means the loader fell back to PATH. */
         fun dllPath(): File? = candidateFiles().firstOrNull { it.isFile }
 
@@ -171,6 +206,7 @@ class WintunDevice private constructor(
             }.getOrNull()
             return listOfNotNull(
                 exeDir?.let { File(it, "wintun.dll") },
+                extractBundledDll(),
                 System.getProperty("jna.library.path")?.let { File(it, "wintun.dll") },
                 File("wintun.dll").absoluteFile
             )

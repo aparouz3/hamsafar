@@ -93,7 +93,7 @@ class MibUdpRowOwnerPid(p: Pointer? = null) : Structure(p) {
 interface IphlpapiLib : Library {
     /** TCP_TABLE_OWNER_PID_ALL = 5 (netioapi.h / iprtrmib.h). */
     fun GetExtendedTcpTable(
-        table: Pointer,
+        table: Pointer?,
         size: IntByReference,
         order: Int,
         af: Int,
@@ -103,7 +103,7 @@ interface IphlpapiLib : Library {
 
     /** UDP_TABLE_OWNER_PID = 1. */
     fun GetExtendedUdpTable(
-        table: Pointer,
+        table: Pointer?,
         size: IntByReference,
         order: Int,
         af: Int,
@@ -113,9 +113,9 @@ interface IphlpapiLib : Library {
 }
 
 interface Kernel32Lib : Library {
-    fun OpenProcess(access: Int, inherit: Int, pid: Int): Pointer
+    fun OpenProcess(access: Int, inherit: Int, pid: Int): Pointer?
     fun QueryFullProcessImageNameW(handle: Pointer, flags: Int, buf: CharArray, size: IntByReference): Int
-    fun CloseHandle(handle: Pointer): Int
+    fun CloseHandle(handle: Pointer?): Int
     fun GetLastError(): Int
     /** WaitForSingleObject: 0x102 = WAIT_TIMEOUT, 0 = WAIT_OBJECT_0. */
     fun WaitForSingleObject(handle: Pointer, ms: Int): Int

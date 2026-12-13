@@ -56,16 +56,17 @@ jobs:
           if (-not $dll) { throw "wintun.dll (amd64) not found in the archive" }
           $dllHash = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLower()
           if ($dllHash -ne $env:WINTUN_DLL_SHA256) { throw "wintun.dll sha256 mismatch: $dllHash" }
-          # Compose Desktop copies appResourcesRootDir/<platform>/* into the
-          # app image, not files at the root of that directory; windows/ is the
-          # platform subdirectory jpackage understands.
-          New-Item -ItemType Directory -Force desktop\appResources\windows | Out-Null
-          Copy-Item $dll.FullName desktop\appResources\windows\wintun.dll
+          # The DLL travels as a jar resource: Compose's appResourcesRootDir did
+          # not put files at the root of the image, and a resource cannot be
+          # lost by a packaging layout change. The app unpacks it to
+          # %LOCALAPPDATA%\Shahrah\bin on first run (WintunDevice).
+          New-Item -ItemType Directory -Force desktop\src\main\resources\win | Out-Null
+          Copy-Item $dll.FullName desktop\src\main\resources\win\wintun.dll
           $lic = Get-ChildItem wintun-extract -Recurse -Filter LICENSE.txt | Select-Object -First 1
           if (-not $lic) { throw "LICENSE.txt not found in the wintun archive" }
-          Copy-Item $lic.FullName "desktop\appResources\windows\WINTUN-LICENSE.txt"
-          Copy-Item NOTICE "desktop\appResources\windows\NOTICE.txt"
-          Copy-Item LICENSE "desktop\appResources\windows\LICENSE.txt"
+          Copy-Item $lic.FullName "desktop\src\main\resources\win\WINTUN-LICENSE.txt"
+          Copy-Item NOTICE "desktop\src\main\resources\win\NOTICE.txt"
+          Copy-Item LICENSE "desktop\src\main\resources\win\LICENSE.txt"
           Write-Host "wintun.dll verified: $dllHash"
 
       - name: Generate icon
