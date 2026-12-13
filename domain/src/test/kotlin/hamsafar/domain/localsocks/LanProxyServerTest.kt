@@ -293,6 +293,24 @@ class LanProxyServerTest {
         }
     }
 
+    /**
+     * Regression for the start() ordering bug: the accept threads used to be
+     * started while `running` was still false, so a fast thread could skip its
+     * loop and every later connection waited forever. Thirty start/connect
+     * rounds give the scheduler plenty of chances to hit that window.
+     */
+    @Test(timeout = 45_000)
+    fun serverServesImmediatelyAfterStart() {
+        startUpstream()
+        repeat(30) {
+            val port = newServer()
+            client(port).use { c ->
+                assertEquals(0x00, socksGreeting(c, byteArrayOf(0x00)))
+            }
+            server?.stop()
+        }
+    }
+
     private fun readUntil(ins: InputStream, terminator: String): String {
         val term = terminator.toByteArray(Charsets.ISO_8859_1)
         val out = java.io.ByteArrayOutputStream()

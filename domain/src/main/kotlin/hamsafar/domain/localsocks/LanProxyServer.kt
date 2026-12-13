@@ -95,18 +95,26 @@ class LanProxyServer(
             }
             bound.add(ss)
             boundPort = ss.localPort
+        }
+        if (bound.isEmpty()) {
+            log("lan-up port=$port servers=0 (no bindable interface)")
+            return
+        }
+        // Publish the state BEFORE the accept threads exist. acceptLoop's
+        // `while (running)` is evaluated the moment the thread is scheduled;
+        // setting the flag afterwards let a fast thread see false, skip the
+        // loop entirely and silently strand every connection in the backlog
+        // (observed as rare 45 s hangs in CI, and the same ordering exists in
+        // the LAN-sharing path on device).
+        servers = bound
+        running = true
+        for (ss in bound) {
             val t = Thread({ acceptLoop(ss) }, "shahrah-lan-accept").apply {
                 isDaemon = true
                 start()
             }
             synchronized(acceptThreads) { acceptThreads.add(t) }
         }
-        if (bound.isEmpty()) {
-            log("lan-up port=$port servers=0 (no bindable interface)")
-            return
-        }
-        servers = bound
-        running = true
         log("lan-up port=$boundPort servers=${bound.size} auth=${authActive()} max=$maxConnections")
     }
 
