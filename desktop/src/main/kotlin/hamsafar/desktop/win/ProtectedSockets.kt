@@ -97,33 +97,9 @@ class WindowsSocketProtector(
 
         /** Human-readable account of where the reflective walk stopped. */
         fun describeHandle(target: Any): String {
-            var cls: Class<*>? = target.javaClass
-            while (cls != null) {
-                val implField = runCatching { cls.getDeclaredField("impl") }.getOrNull()
-                if (implField != null) {
-                    val impl = runCatching {
-                        implField.isAccessible = true
-                        implField.get(target)
-                    }.getOrElse { return "impl field not accessible: ${it.javaClass.simpleName}" }
-                        ?: return "impl is null"
-                    var implCls: Class<*>? = impl.javaClass
-                    while (implCls != null && implCls != Any::class.java) {
-                        val fdField = runCatching { implCls.getDeclaredField("fd") }.getOrNull()
-                        if (fdField != null) {
-                            val fd = runCatching {
-                                fdField.isAccessible = true
-                                fdField.get(impl)
-                            }.getOrElse { return "fd field not accessible: ${it.javaClass.simpleName}" }
-                                ?: return "fd is null"
-                            return "fd found: ${describeFd(fd as FileDescriptor)}"
-                        }
-                        implCls = implCls.superclass
-                    }
-                    return "no fd field in ${impl.javaClass.name} hierarchy"
-                }
-                cls = cls.superclass
-            }
-            return "no impl field in ${target.javaClass.name} hierarchy"
+            val fd = fileDescriptorOf(target)
+                ?: return "no FileDescriptor reachable from ${target.javaClass.name}"
+            return "fd found: ${describeFd(fd)}"
         }
 
         private fun describeFd(fd: FileDescriptor): String {
@@ -139,22 +115,29 @@ class WindowsSocketProtector(
             return "no handle/fdVal/fd field"
         }
 
-        private fun fileDescriptorOf(target: Any): FileDescriptor? {
-            var cls: Class<*>? = target.javaClass
-            while (cls != null) {
-                val implField = runCatching { cls.getDeclaredField("impl") }.getOrNull()
-                if (implField != null) {
-                    implField.isAccessible = true
-                    val impl = implField.get(target) ?: return null
-                    var implCls: Class<*>? = impl.javaClass
-                    while (implCls != null && implCls != Any::class.java) {
-                        val fdField = runCatching { implCls.getDeclaredField("fd") }.getOrNull()
-                        if (fdField != null) {
-                            fdField.isAccessible = true
-                            return fdField.get(impl) as? FileDescriptor
-                        }
-                        implCls = implCls.superclass
-                    }
+        /**
+         * Finds the FileDescriptor that actually carries the native socket.
+         * On JDK 17 a plain `new Socket()` has impl = SocksSocketImpl whose own
+         * inherited `fd` is null (SOCKS is not used); the real descriptor sits
+         * on the `delegate` chain (DelegatingSocketImpl.delegate ->
+         * NioSocketImpl -> SocketImpl.fd). So walk `impl`/`delegate` links and
+         * only accept an `fd` field whose value is a non-null FileDescriptor.
+         * Needs the three --add-opens flags passed by the launcher.
+         */
+        private fun fileDescriptorOf(target: Any): FileDescriptor? = findFd(target, 0)
+
+        private fun findFd(start: Any?, depth: Int): FileDescriptor? {
+            if (start == null || depth > 6) return null
+            var cls: Class<*>? = start.javaClass
+            while (cls != null && cls != Any::class.java) {
+                for (name in listOf("impl", "delegate", "fd")) {
+                    val field = runCatching { cls.getDeclaredField(name) }.getOrNull() ?: continue
+                    val value = runCatching {
+                        field.isAccessible = true
+                        field.get(start)
+                    }.getOrNull() ?: continue
+                    if (value is FileDescriptor) return value
+                    findFd(value, depth + 1)?.let { return it }
                 }
                 cls = cls.superclass
             }
