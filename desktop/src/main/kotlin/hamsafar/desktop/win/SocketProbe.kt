@@ -1,6 +1,6 @@
 package hamsafar.desktop.win
 
-import java.lang.reflect.Field
+import java.io.FileDescriptor
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -23,7 +23,7 @@ object SocketProbe {
                     val f = runCatching { cls.getDeclaredField("impl") }.getOrNull()
                     if (f != null) {
                         f.isAccessible = true
-                        dump(f.get(socket), "socket.impl", out, 0)
+                        walk(f.get(socket), "socket.impl", out, 0)
                         break
                     }
                     cls = cls.superclass
@@ -33,47 +33,51 @@ object SocketProbe {
         return out.toString()
     }
 
-    private fun dump(o: Any?, label: String, out: StringBuilder, depth: Int) {
+    private fun walk(o: Any?, label: String, out: StringBuilder, depth: Int) {
         if (o == null) {
             out.append("$label = null\n")
             return
         }
-        if (depth > 5) return
+        if (depth > 4) return
         out.append("$label : ${o.javaClass.name}\n")
         var cls: Class<*>? = o.javaClass
         while (cls != null && cls != Any::class.java) {
             for (field in cls.declaredFields) {
-                runCatching { field.isAccessible = true }
-                val value = runCatching { field.get(o) }.getOrElse { "<inaccessible>" }
-                val name = field.name
-                val interesting = name.contains("fd", true) || name.contains("handle", true) ||
-                    name.contains("delegate", true) || name.contains("channel", true)
+                if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
+                val value = try {
+                    field.isAccessible = true
+                    field.get(o)
+                } catch (e: Throwable) {
+                    "<${e.javaClass.simpleName}>"
+                }
+                val type = field.type.simpleName
                 when {
-                    value is FileDescriptorHolder -> {}
-                    value is java.io.FileDescriptor -> {
-                        out.append("  ${cls.simpleName}.$name (FileDescriptor) ->\n")
-                        dumpFileDescriptor(value, "    ", out)
+                    value is FileDescriptor -> {
+                        out.append("  ${cls.simpleName}.${field.name} ($type) fd{\n")
+                        fdFields(value, out)
+                        out.append("  }\n")
                     }
-                    interesting && value != null && !value.javaClass.name.startsWith("java.") -> {}
-                    interesting && value != null && (value is Long || value is Int || value is Boolean) ->
-                        out.append("  ${cls.simpleName}.$name (${value.javaClass.simpleName}) = $value\n")
-                    interesting && (name == "delegate" || name == "channel") -> dump(value, "  ${cls.simpleName}.$name", out, depth + 1)
-                    interesting && value is String -> out.append("  ${cls.simpleName}.$name = \"$value\"\n")
-                    else -> {}
+                    value is String || value is Number || value is Boolean ->
+                        out.append("  ${cls.simpleName}.${field.name} ($type) = $value\n")
+                    field.name == "delegate" || field.name == "channel" || field.name == "impl" ->
+                        walk(value, "  ${cls.simpleName}.${field.name}", out, depth + 1)
+                    else -> out.append("  ${cls.simpleName}.${field.name} ($type)\n")
                 }
             }
             cls = cls.superclass
         }
     }
 
-    private fun dumpFileDescriptor(fd: java.io.FileDescriptor, pad: String, out: StringBuilder) {
-        for (name in listOf("handle", "fd", "fdVal", "parent", "append")) {
-            val field: Field = runCatching { java.io.FileDescriptor::class.java.getDeclaredField(name) }.getOrNull() ?: continue
-            runCatching { field.isAccessible = true }
-            val value = runCatching { field.get(fd) }.getOrElse { "<inaccessible>" }
-            out.append("$pad$name = $value\n")
+    private fun fdFields(fd: FileDescriptor, out: StringBuilder) {
+        for (field in FileDescriptor::class.java.declaredFields) {
+            if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
+            val value = try {
+                field.isAccessible = true
+                field.get(fd)
+            } catch (e: Throwable) {
+                "<${e.javaClass.simpleName}>"
+            }
+            out.append("    fd.${field.name} (${field.type.simpleName}) = $value\n")
         }
     }
-
-    private class FileDescriptorHolder
 }
