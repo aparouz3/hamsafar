@@ -3,6 +3,25 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.18] — 2026-12-13
+
+Port 10800 now speaks both protocols everywhere, and LAN sharing
+recovers from hotspot state changes.
+
+### Fixed
+- The local proxy listener (`127.0.0.1:<port>`) is dual-protocol like the
+  LAN one: SOCKS5 **and** HTTP proxy (CONNECT and plain absolute-form)
+  on the same port. Previously an HTTP client against the local port was
+  dropped with no answer, and changing the local proxy port while the
+  tunnel ran required a manual tunnel restart; the listener now follows
+  the setting on its own. Also binds `[::1]` when available.
+- LAN sharing rebinds when hotspot/tethering interfaces appear: the
+  default-network callback never fires for tethering, so the listener is
+  now also watched by a 5-second poll of bindable IPv4 addresses; the TUN
+  interface address is excluded from the bind list.
+- Windows: Settings gained the missing backup/export/import UI
+  (same v3 file the Android app reads, optional passphrase).
+
 ## [0.7.17] — 2026-12-13
 
 LAN sharing fixes. The separate LAN port is gone and sharing is

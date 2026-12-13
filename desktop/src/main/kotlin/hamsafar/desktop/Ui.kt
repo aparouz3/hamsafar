@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import hamsafar.desktop.win.TunnelMode
 import hamsafar.desktop.win.TunnelRuntime
 import kotlinx.coroutines.delay
+import java.awt.FileDialog
+import java.awt.Frame
 import java.io.File
 
 /** Shahrah palette tokens (docs/DESIGN.md): teal primary on warm neutrals. */
@@ -473,7 +477,10 @@ private fun SettingsScreen(state: UiState) {
         state.store.update { it.copy(desktop = next) }
         state.lang = next.language
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Text(t(lang, "Settings", "تنظیمات"), fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t(lang, "IPv6 policy (TUN)", "سیاست IPv6 در TUN"), modifier = Modifier.width(220.dp))
@@ -529,6 +536,73 @@ private fun SettingsScreen(state: UiState) {
             OutlinedButton(onClick = { setDesktop(desktop.copy(language = if (lang == "fa") "en" else "fa")) }) {
                 Text(if (lang == "fa") "English" else "فارسی")
             }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(t(lang, "Backup", "پشتیبان‌گیری"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        var passphrase by remember { mutableStateOf("") }
+        var includeSecrets by remember { mutableStateOf(true) }
+        var backupStatus by remember { mutableStateOf<String?>(null) }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t(lang, "Passphrase (optional)", "رمز عبور (اختیاری)"), modifier = Modifier.width(220.dp))
+            OutlinedTextField(
+                value = passphrase,
+                onValueChange = { passphrase = it },
+                singleLine = true,
+                modifier = Modifier.width(260.dp)
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t(lang, "Include secrets", "شامل کردن رمزها"), modifier = Modifier.width(220.dp))
+            Switch(checked = includeSecrets, onCheckedChange = { includeSecrets = it })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = {
+                val dlg = FileDialog(null as Frame?, t(lang, "Export backup", "خروجی بکاپ"), FileDialog.SAVE)
+                dlg.file = "shahrah-backup.json"
+                dlg.isVisible = true
+                val dir = dlg.directory
+                val file = dlg.file
+                if (dir != null && file != null) {
+                    val target = File(dir, file)
+                    runCatching {
+                        val payload = state.store.exportBackup(
+                            passphrase = passphrase.ifBlank { null },
+                            includeSecrets = includeSecrets
+                        )
+                        target.writeText(payload, Charsets.UTF_8)
+                    }.onSuccess {
+                        backupStatus = t(lang, "Saved: ${target.absolutePath}", "ذخیره شد: ${target.absolutePath}")
+                    }.onFailure { e ->
+                        backupStatus = t(lang, "Export failed: ${e.message}", "خطا در خروجی: ${e.message}")
+                    }
+                }
+            }) { Text(t(lang, "Export backup", "خروجی بکاپ")) }
+
+            OutlinedButton(onClick = {
+                val dlg = FileDialog(null as Frame?, t(lang, "Import backup", "ورودی بکاپ"), FileDialog.LOAD)
+                dlg.isVisible = true
+                val dir = dlg.directory
+                val file = dlg.file
+                if (dir != null && file != null) {
+                    val target = File(dir, file)
+                    runCatching {
+                        val text = target.readText(Charsets.UTF_8)
+                        val outcome = state.store.importBackup(text, passphrase = passphrase.ifBlank { null })
+                        state.runtime.applySnapshot()
+                        outcome
+                    }.onSuccess { outcome ->
+                        val notes = if (outcome.warnings.isEmpty()) "" else " — " + outcome.warnings.joinToString("; ")
+                        backupStatus = t(lang, "Imported${notes}", "بازیابی انجام شد${notes}")
+                    }.onFailure { e ->
+                        backupStatus = t(lang, "Import failed: ${e.message}", "خطا در بازیابی: ${e.message}")
+                    }
+                }
+            }) { Text(t(lang, "Import backup", "ورودی بکاپ")) }
+        }
+        backupStatus?.let { msg ->
+            Text(msg, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

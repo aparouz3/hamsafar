@@ -69,7 +69,9 @@ object LanShare {
             for (nif in NetworkInterface.getNetworkInterfaces()) {
                 if (!nif.isUp || nif.isLoopback) continue
                 for (addr in nif.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress &&
+                        addr.hostAddress != HamsafarVpnService.TUN_ADDRESS
+                    ) {
                         out.add(addr)
                     }
                 }

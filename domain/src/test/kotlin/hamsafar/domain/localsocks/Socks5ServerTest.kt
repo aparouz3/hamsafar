@@ -130,4 +130,70 @@ class Socks5ServerTest {
             server.stop()
         }
     }
+
+    @Test
+    fun httpConnectTunnelsBytes() {
+        Echo().use { echo ->
+            val port = freePort()
+            val server = Socks5Server(
+                port = port,
+                dial = { host, dstPort ->
+                    assertEquals("example.com", host)
+                    assertEquals(echo.port, dstPort)
+                    Socket(InetAddress.getLoopbackAddress(), echo.port)
+                }
+            )
+            server.start()
+            try {
+                Socket(InetAddress.getLoopbackAddress(), port).use { s ->
+                    s.soTimeout = 5000
+                    val outs = s.getOutputStream()
+                    val ins = s.getInputStream()
+                    outs.write("CONNECT example.com:${echo.port} HTTP/1.1\r\nHost: example.com:${echo.port}\r\n\r\n".toByteArray())
+                    outs.flush()
+                    val line = ins.bufferedReader().readLine()
+                    assertEquals(true, line.startsWith("HTTP/1.1 200"))
+                    outs.write("pong".toByteArray())
+                    outs.flush()
+                    assertEquals("pong", String(readFully(ins, 4)))
+                }
+            } finally {
+                server.stop()
+            }
+        }
+    }
+
+    @Test
+    fun plainHttpRewritesToOriginForm() {
+        val httpTarget = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
+        val t = Thread {
+            httpTarget.accept().use { c ->
+                val req = c.getInputStream().bufferedReader().readLine()
+                val body = "ok:$req"
+                c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body".toByteArray())
+                c.getOutputStream().flush()
+            }
+        }.apply { isDaemon = true; start() }
+        val port = freePort()
+        val server = Socks5Server(
+            port = port,
+            dial = { _, _ -> Socket(InetAddress.getLoopbackAddress(), httpTarget.localPort) }
+        )
+        server.start()
+        try {
+            Socket(InetAddress.getLoopbackAddress(), port).use { s ->
+                s.soTimeout = 5000
+                s.getOutputStream().write(
+                    "GET http://example.com/generate_204 HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".toByteArray()
+                )
+                s.getOutputStream().flush()
+                val text = s.getInputStream().bufferedReader().readText()
+                assertEquals(true, text.contains("ok:GET /generate_204 HTTP/1.1"))
+            }
+        } finally {
+            server.stop()
+            httpTarget.close()
+            t.join(1000)
+        }
+    }
 }

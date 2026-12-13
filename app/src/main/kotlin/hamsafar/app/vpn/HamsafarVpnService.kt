@@ -98,10 +98,12 @@ class HamsafarVpnService : VpnService() {
     private var engine: TunnelEngine? = null
     private var tunFd: ParcelFileDescriptor? = null
     private var socksServer: Socks5Server? = null
+    private var socksPort: Int = -1
 
     /** LAN-sharing listener (v0.7.16); null while the feature is off. */
     private var lanServer: LanProxyServer? = null
     private var lanConfigKey: String? = null
+    private var lanWatchJob: kotlinx.coroutines.Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var cm: ConnectivityManager
 
@@ -202,6 +204,7 @@ class HamsafarVpnService : VpnService() {
             source.observe().collect { snap ->
                 currentSnapshot = snap
                 engine?.updateSnapshot(snap)
+                runCatching { reconcileLocalProxy(snap.settings) }
                 runCatching { reconcileLan(snap.settings) }
                 val prev = previous
                 previous = snap
@@ -277,15 +280,10 @@ class HamsafarVpnService : VpnService() {
                 " socks 127.0.0.1:$localPort"
         )
 
-        // Local SOCKS5: other apps point at 127.0.0.1:<settings port> and
-        // get the same route table without the TUN path. Best effort — a
+        // Local SOCKS5+HTTP: other apps point at 127.0.0.1:<settings port>
+        // and get the same route table without the TUN path. Best effort — a
         // busy port must not take the whole VPN down.
-        val socks = Socks5Server(
-            port = localPort,
-            dial = { host, port -> eng.openUpstream(host, port) },
-            log = { msg -> tunnelLog(msg) }
-        )
-        if (runCatching { socks.start() }.isSuccess) socksServer = socks
+        reconcileLocalProxy(currentSnapshot.settings)
 
         registerNetworkCallback()
     }
@@ -298,9 +296,33 @@ class HamsafarVpnService : VpnService() {
      * changing the port or rotating the password applies without a VPN
      * restart. The config key keeps a no-op emission from rebuilding.
      */
+    private fun reconcileLocalProxy(settings: AppSettings) {
+        val eng = engine ?: return
+        val port = settings.effectiveLocalProxyPort()
+        if (port == socksPort && socksServer?.isRunning() == true) return
+        runCatching { socksServer?.stop() }
+        socksServer = null
+        socksPort = -1
+        val srv = Socks5Server(
+            port = port,
+            dial = { host, dstPort -> eng.openUpstream(host, dstPort) },
+            log = { msg -> tunnelLog(msg) }
+        )
+        runCatching { srv.start() }
+            .onSuccess {
+                socksServer = srv
+                socksPort = port
+            }
+            .onFailure { e ->
+                tunnelLog("local-proxy-fail port=$port err=${e.message}")
+            }
+    }
+
     private fun reconcileLan(settings: AppSettings) {
         val eng = engine ?: return
         if (!settings.lanShare) {
+            lanWatchJob?.cancel()
+            lanWatchJob = null
             if (lanServer != null) {
                 lanServer?.stop()
                 lanServer = null
@@ -351,6 +373,7 @@ class HamsafarVpnService : VpnService() {
                 "lan-up port=${srv.boundPort} addrs=${LanShare.addressLabels().joinToString(",")}" +
                     " auth=${settings.lanAuthActive()} privateOnly=true"
             )
+            startLanWatch(srv)
         } catch (e: Exception) {
             LanShare.noteError(e)
             tunnelLog("lan-down reason=${e.javaClass.simpleName}: ${e.message}")
@@ -362,6 +385,31 @@ class HamsafarVpnService : VpnService() {
      * availability). Rebinding on the default-network callback keeps the
      * listener reachable without a VPN restart.
      */
+    /**
+     * Hotspot / USB-tethering interfaces do not trigger ConnectivityManager's
+     * default-network callback, so poll bindable IPv4 addresses lightly while
+     * LAN sharing is on and rebind whenever the set changes.
+     */
+    private fun startLanWatch(srv: LanProxyServer) {
+        lanWatchJob?.cancel()
+        var lastSet = LanShare.bindableAddresses().mapNotNull { it.hostAddress }.toSet()
+        lanWatchJob = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(5_000)
+                if (!srv.isRunning()) break
+                val now = LanShare.bindableAddresses()
+                val nowSet = now.mapNotNull { it.hostAddress }.toSet()
+                if (nowSet != lastSet) {
+                    lastSet = nowSet
+                    runCatching {
+                        srv.rebind(now)
+                        tunnelLog("lan-rebind addrs=${nowSet.joinToString(",")}")
+                    }.onFailure { tunnelLog("lan-rebind-fail ${it.message}") }
+                }
+            }
+        }
+    }
+
     private fun registerNetworkCallback() {
         if (networkCallback != null) return
         val cb = object : ConnectivityManager.NetworkCallback() {
@@ -439,12 +487,15 @@ class HamsafarVpnService : VpnService() {
     private fun shutdown() {
         VpnStatus.set(VpnStatus.State.STOPPING)
         unregisterNetworkCallback()
+        lanWatchJob?.cancel()
+        lanWatchJob = null
         runCatching { lanServer?.stop() }
         lanServer = null
         lanConfigKey = null
         LanShare.detach()
         runCatching { socksServer?.stop() }
         socksServer = null
+        socksPort = -1
         try {
             engine?.stop()
         } catch (_: Exception) {
