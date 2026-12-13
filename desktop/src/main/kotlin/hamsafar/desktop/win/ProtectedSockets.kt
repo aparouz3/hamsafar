@@ -103,16 +103,16 @@ class WindowsSocketProtector(
         }
 
         private fun describeFd(fd: FileDescriptor): String {
-            for (name in listOf("handle", "fdVal", "fd")) {
+            val details = listOf("fd", "fdVal", "handle").mapNotNull { name ->
                 val field = runCatching { FileDescriptor::class.java.getDeclaredField(name) }.getOrNull()
-                    ?: continue
+                    ?: return@mapNotNull null
                 val value = runCatching {
                     field.isAccessible = true
                     field.get(fd)
-                }.getOrElse { return "$name not accessible" }
-                return "$name=$value"
+                }.getOrElse { "<${it.javaClass.simpleName}>" }
+                "$name=$value"
             }
-            return "no handle/fdVal/fd field"
+            return if (details.isEmpty()) "no fd/fdVal/handle field" else details.joinToString(" ")
         }
 
         /**
@@ -144,8 +144,13 @@ class WindowsSocketProtector(
             return null
         }
 
+        /**
+         * Windows JDK 17 stores the socket in FileDescriptor.fd (an int, the
+         * SOCKET value) and leaves `handle` at -1; copyOf on Linux uses `fd`
+         * too. So accept the first positive value among fd, fdVal, handle.
+         */
         private fun handleOf(fd: FileDescriptor): Long? {
-            for (name in listOf("handle", "fdVal", "fd")) {
+            for (name in listOf("fd", "fdVal", "handle")) {
                 val field = runCatching { FileDescriptor::class.java.getDeclaredField(name) }.getOrNull()
                 if (field == null) continue
                 field.isAccessible = true
@@ -155,7 +160,7 @@ class WindowsSocketProtector(
                     is Int -> value.toLong()
                     else -> continue
                 }
-                if (asLong != 0L) return asLong
+                if (asLong > 0L) return asLong
             }
             return null
         }
