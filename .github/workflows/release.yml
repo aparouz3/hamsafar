@@ -71,5 +71,5 @@ jobs:
           cp "$APK" "$NAME"
           gh release create "$GITHUB_REF_NAME" "$NAME" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Hamsafar $GITHUB_REF_NAME" \
+            --title "Shahrah $GITHUB_REF_NAME" \
             --generate-notes
