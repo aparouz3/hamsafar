@@ -12,6 +12,9 @@
     <string name="vpn_state_error">Error: %1$s</string>
     <string name="vpn_permission_denied">VPN permission denied. Enable "VPN connections" for Shahrah in system Settings.</string>
     <string name="vpn_active_flows">Active flows: %1$d</string>
+    <string name="vpn_notification_title">%1$s is connected</string>
+    <string name="vpn_notification_text">Routing traffic through your proxies</string>
+    <string name="vpn_tile_label">Shahrah</string>
 
     <!-- navigation -->
     <string name="nav_proxies">Proxies</string>

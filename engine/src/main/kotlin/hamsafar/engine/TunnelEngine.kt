@@ -80,6 +80,10 @@ class TunnelEngine(
         private const val STATS_MS = 30_000L
         /** How long a profile whose dial failed is skipped for every flow. */
         private const val PROFILE_COOLDOWN_MS = 30_000L
+        /** Backoff ceiling for a profile that keeps failing (30s→60s→120s). */
+        private const val PROFILE_COOLDOWN_MAX_MS = 120_000L
+        /** Short timeout while re-probing a profile whose cooldown ended. */
+        private const val PROBE_TIMEOUT_MS = 3_000
         private fun isTlsPort(port: Int) = port == 443 || port == 8443
     }
 
@@ -113,12 +117,21 @@ class TunnelEngine(
 
     /** profileId -> epoch ms until which the profile is skipped (shared by all flows). */
     private val profileCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Consecutive failures per profile; drives the backoff length. */
+    private val profileFailureCount = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Single-flight gate: only one flow re-probes a profile after cooldown. */
+    private val profileProbeGate: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val tcpFlows = ConcurrentHashMap<FlowKey, TcpFlow>()
     private val udpFlows = ConcurrentHashMap<FlowKey, UdpFlow>()
     // Dialing blocks on DNS resolution and the proxy handshake, so the pool
     // must absorb a browser's connection burst; 8 threads left SYNs queued
-    // behind slow lookups and looked like "nothing connects".
-    private val dialers: ExecutorService = Executors.newFixedThreadPool(24)
+    // behind slow lookups and looked like "nothing connects". 48 so a burst
+    // of fallback attempts never starves new flows.
+    private val dialers: ExecutorService = Executors.newFixedThreadPool(48)
+    // DNS forwarding and UDP sends have their own pool: queued behind
+    // stalled TCP proxy dials they froze DNS for seconds, which made the
+    // whole tunnel look dead while fallback was happening.
+    private val auxNet: ExecutorService = Executors.newCachedThreadPool()
     private val flowCountRef = AtomicInteger(0)
     private var reader: Thread? = null
     private var writer: Thread? = null
@@ -166,20 +179,84 @@ class TunnelEngine(
                     if (chain.isEmpty()) {
                         throw ProxyDialException("proxy ${decision.profileId} missing/disabled")
                     }
-                    var last: Exception? = null
-                    for (profile in chain) {
-                        try {
-                            return openViaProxy(profile, host, port, uidLabel = packageName ?: "-")
-                        } catch (e: Exception) {
-                            last = e
-                        }
-                    }
-                    throw ProxyDialException("all proxies failed: ${last?.message}")
+                    return dialChain(chain, host, port, 0L, packageName ?: "-")
                 }
                 RouteDecision.Direct -> return openDirect(host, port)
             }
         } catch (e: Exception) {
             throw if (e is ProxyDialException) e else ProxyDialException(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Tries [chain] in order, respecting shared cooldowns and single-flight
+     * re-probing so a dead primary only stalls one probe instead of every flow.
+     */
+    private fun dialChain(
+        chain: List<ProxyProfile>,
+        targetHost: String,
+        targetPort: Int,
+        flowId: Long,
+        uidLabel: String
+    ): Socket {
+        var last: Exception? = null
+        var skipped = 0
+        for (profile in chain) {
+            val coolingUntil = profileCooldownUntil[profile.id] ?: 0L
+            val now = System.currentTimeMillis()
+            var probing = false
+            if (coolingUntil > now) {
+                skipped++
+                last = last ?: ProxyDialException("${profile.name} cooling down")
+                continue
+            } else if (coolingUntil > 0L) {
+                // Cooldown just ended: one flow probes, the rest keep falling back.
+                if (profileProbeGate.add(profile.id)) {
+                    probing = true
+                } else {
+                    skipped++
+                    last = last ?: ProxyDialException("${profile.name} probing")
+                    continue
+                }
+            }
+            val timeoutMs = if (probing) PROBE_TIMEOUT_MS else DIAL_TIMEOUT_MS
+            try {
+                val s = openViaProxy(profile, targetHost, targetPort, flowId, uidLabel, timeoutMs)
+                if (coolingUntil > 0L) {
+                    log("profile-health ${profile.name} alive (recovered)")
+                }
+                profileCooldownUntil.remove(profile.id)
+                profileFailureCount.remove(profile.id)
+                return s
+            } catch (e: Exception) {
+                last = e
+                val streak = (profileFailureCount[profile.id] ?: 0) + 1
+                profileFailureCount[profile.id] = streak
+                val backoffMs = (PROFILE_COOLDOWN_MS shl (streak - 1).coerceAtMost(2))
+                    .coerceAtMost(PROFILE_COOLDOWN_MAX_MS)
+                profileCooldownUntil[profile.id] = System.currentTimeMillis() + backoffMs
+                log(
+                    "profile-health ${profile.name} dead reason=${healthReason(e)}" +
+                        " (${e.message}) cooldown=${backoffMs / 1000}s"
+                )
+            } finally {
+                if (probing) profileProbeGate.remove(profile.id)
+            }
+        }
+        val suffix = if (skipped > 0) " (skipped $skipped cooling-down)" else ""
+        throw ProxyDialException("all proxies failed: ${last?.message}$suffix")
+    }
+
+    /** Short reason for `profile-health`, from the exception type/message. */
+    private fun healthReason(e: Exception): String {
+        val msg = e.message.orEmpty()
+        return when {
+            e is java.net.SocketTimeoutException -> "timeout"
+            msg.contains("refused", ignoreCase = true) -> "tcp-connect refused"
+            msg.contains("authentication", ignoreCase = true) -> "socks-auth"
+            msg.contains("socks5", ignoreCase = true) -> "socks-reply"
+            msg.contains("proxy host", ignoreCase = true) -> "proxy-dns"
+            else -> e.javaClass.simpleName
         }
     }
 
@@ -223,7 +300,8 @@ class TunnelEngine(
         targetHost: String,
         targetPort: Int,
         flowId: Long = 0L,
-        uidLabel: String = "-"
+        uidLabel: String = "-",
+        timeoutMs: Int = DIAL_TIMEOUT_MS
     ): Socket {
         var s: Socket? = null
         val t0 = System.currentTimeMillis()
@@ -238,8 +316,8 @@ class TunnelEngine(
             if (!protector.protect(s)) throw ProxyDialException("protect() failed for proxy socket")
             val addr = resolver.resolveAddress(profile.host)
                 ?: throw ProxyDialException("cannot resolve proxy host ${profile.host}")
-            s.connect(InetSocketAddress(addr, profile.port), DIAL_TIMEOUT_MS)
-            s.soTimeout = DIAL_TIMEOUT_MS
+            s.connect(InetSocketAddress(addr, profile.port), timeoutMs)
+            s.soTimeout = timeoutMs
             trace("tcp", -1)
             val ins = s.getInputStream()
             val outs = s.getOutputStream()
@@ -321,6 +399,7 @@ class TunnelEngine(
         tcpFlows.clear()
         udpFlows.clear()
         dialers.shutdownNow()
+        auxNet.shutdownNow()
         try {
             device.close()
         } catch (_: IOException) {
@@ -703,84 +782,41 @@ class TunnelEngine(
             flow: FlowInfo,
             target: String = hostFor(key),
         ) {
-            var last: Exception? = null
-            var skipped = 0
-            var loopSuspect = false
-            for ((index, profile) in chain.withIndex()) {
-                // A flow produced by the very app that provides this proxy
-                // would be fed back into that proxy: a loop, not a route.
+            // A flow produced by the very app that provides a proxy would be
+            // fed back into that proxy: a loop, not a route.
+            val usable = chain.filter { profile ->
                 if (flow.packageName != null && profile.providerApp == flow.packageName) {
-                    loopSuspect = true
                     log(
                         "loop-suspect flow=$id uid=${flow.packageName} route=${profile.name}" +
                             " target=$target (provider app traffic, forcing direct)"
                     )
-                    continue
-                }
-                // A profile whose endpoint just refused/timed out is dead for
-                // everyone: retrying it per flow only burns DIAL_TIMEOUT_MS×N.
-                val coolingUntil = profileCooldownUntil[profile.id] ?: 0L
-                val now = System.currentTimeMillis()
-                if (coolingUntil > now) {
-                    skipped++
-                    last = last ?: ProxyDialException("${profile.name} cooling down")
-                    continue
-                }
-                if (coolingUntil in 1 until now) {
-                    // Cooldown ran out: say so once instead of silently retrying.
-                    profileCooldownUntil.remove(profile.id)
-                    log("profile-health ${profile.name} alive (cooldown ended)")
-                }
-                var s: Socket? = null
-                try {
-                    s = openViaProxy(profile, target, key.dstPort, id, flow.packageName ?: flow.uid.toString())
-                    profileCooldownUntil.remove(profile.id)
-                    attachSocket(s, "proxy ${profile.name} target=$target dst=${flow.dstIp}:${flow.dstPort}")
-                    if (index > 0) {
-                        log("fallback proxy ${profile.name} connected ${flow.dstIp}:${flow.dstPort}")
-                    }
-                    return
-                } catch (e: Exception) {
-                    closeQuietly(s)
-                    last = e
-                    profileCooldownUntil[profile.id] = System.currentTimeMillis() + PROFILE_COOLDOWN_MS
-                    log(
-                        "profile-health ${profile.name} dead reason=${healthReason(e)}" +
-                            " (${e.message}) cooldown=${PROFILE_COOLDOWN_MS / 1000}s"
-                    )
-                }
+                    false
+                } else true
             }
-            if (loopSuspect && last == null) {
+            if (usable.isEmpty()) {
                 closeReason = "loop-suspect"
                 log("loop-suspect flow=$id target=$target -> direct (no non-loop proxy in chain)")
                 dialDirect(flow)
                 return
             }
-            log(
-                "all proxies failed flow=$id ${flow.dstIp}:${flow.dstPort}: ${last?.message}" +
-                    if (skipped > 0) " (skipped $skipped cooling-down)" else ""
+            val s = try {
+                dialChain(usable, target, key.dstPort, id, flow.packageName ?: flow.uid.toString())
+            } catch (e: Exception) {
+                log("all proxies failed flow=$id ${flow.dstIp}:${flow.dstPort}: ${e.message}")
+                if (snapshot.settings.killSwitch) {
+                    closeReason = "all-proxies-failed"
+                    sendRstToClient()
+                    finishQuietly()
+                } else {
+                    log("falling back to direct ${flow.dstIp}:${flow.dstPort}")
+                    dialDirect(flow, target)
+                }
+                return
+            }
+            attachSocket(
+                s,
+                "proxy ${usable.joinToString("+") { it.name }} target=$target dst=${flow.dstIp}:${flow.dstPort}"
             )
-            if (snapshot.settings.killSwitch) {
-                closeReason = "all-proxies-failed"
-                sendRstToClient()
-                finishQuietly()
-            } else {
-                log("falling back to direct ${flow.dstIp}:${flow.dstPort}")
-                dialDirect(flow)
-            }
-        }
-
-        /** Short reason for `profile-health`, from the exception type/message. */
-        private fun healthReason(e: Exception): String {
-            val msg = e.message.orEmpty()
-            return when {
-                e is java.net.SocketTimeoutException -> "timeout"
-                msg.contains("refused", ignoreCase = true) -> "tcp-connect refused"
-                msg.contains("authentication", ignoreCase = true) -> "socks-auth"
-                msg.contains("socks5", ignoreCase = true) -> "socks-reply"
-                msg.contains("proxy host", ignoreCase = true) -> "proxy-dns"
-                else -> e.javaClass.simpleName
-            }
         }
 
         private fun dialDirect(flow: FlowInfo, target: String = hostFor(key)) {
@@ -1317,7 +1353,7 @@ class TunnelEngine(
             // TUN reader thread.
             val name = fakeDns.reverseLookup(key.dstIp)
             if (name == null) sendTo(s, key.dstIp, payload)
-            else dialers.execute { sendTo(s, name, payload) }
+            else auxNet.execute { sendTo(s, name, payload) }
         }
 
         private fun sendTo(s: DatagramSocket, host: String, payload: ByteArray) {
@@ -1462,7 +1498,7 @@ class TunnelEngine(
         type: Int? = null
     ) {
         try {
-            dialers.execute {
+            auxNet.execute {
                 for (server in upstreamDns) {
                     var s: DatagramSocket? = null
                     try {

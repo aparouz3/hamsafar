@@ -130,8 +130,10 @@ class HamsafarVpnService : VpnService() {
                     try {
                         startTunnel()
                         VpnStatus.markStarted()
+                        ShahrahTileService.requestSync(this@HamsafarVpnService)
                     } catch (t: Throwable) {
                         VpnStatus.set(VpnStatus.State.ERROR, t.message)
+                        ShahrahTileService.requestSync(this@HamsafarVpnService)
                         stopSelf()
                     }
                 }
@@ -470,12 +472,24 @@ class HamsafarVpnService : VpnService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        // Disconnect straight from the notification shade: no need to open
+        // the app. Same ACTION_STOP the in-app button sends.
+        val stopIntent = PendingIntent.getService(
+            this, 1,
+            stopIntent(this),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(getString(hamsafar.app.R.string.app_name) + " is connected")
-            .setContentText("Routing traffic through your proxies")
+            .setSmallIcon(hamsafar.app.R.drawable.ic_vpn_notification)
+            .setContentTitle(getString(hamsafar.app.R.string.vpn_notification_title, getString(hamsafar.app.R.string.app_name)))
+            .setContentText(getString(hamsafar.app.R.string.vpn_notification_text))
             .setOngoing(true)
             .setContentIntent(openIntent)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(hamsafar.app.R.string.vpn_disconnect),
+                stopIntent
+            )
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -509,6 +523,7 @@ class HamsafarVpnService : VpnService() {
         tunFd = null
         FakeDnsHolder.clear()
         VpnStatus.reset()
+        ShahrahTileService.requestSync(this)
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {

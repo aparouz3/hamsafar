@@ -4,5 +4,13 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="@android:color/white" android:pathData="M36,36h36v36h-36z" />
+    <!-- Shahrah mark: a fork in the road (two-way junction sign), matching
+         desktop/tools/make_icon.py. Adaptive icon safe zone keeps it centered. -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,24 L54,55 M54,55 L31,80 M54,55 L77,80"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="9.5" />
 </vector>

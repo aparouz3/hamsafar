@@ -3,6 +3,30 @@
 All notable changes to Hamsafar. Format loosely follows Keep a Changelog; versions are tagged
 on GitHub and built/signed in CI.
 
+## [0.7.19] — 2026-12-28
+
+Disconnect from the notification/Quick Settings, a real launcher icon, and
+proxy fallback no longer stalls the tunnel.
+
+### Added
+- **Disconnect from the top of the screen**: the ongoing VPN notification
+  now has a «قطع اتصال» action, and a Quick Settings tile shows state and
+  toggles the tunnel without opening the app.
+- Launcher icon is the Shahrah fork-in-the-road mark (matches desktop),
+  with a matching monochrome notification icon.
+
+### Fixed
+- **Slow/broken fallback when a proxy is down**: dialing used one shared
+  24-thread pool for TCP dials, UDP sends and DNS forwarding, so a burst of
+  flows waiting out a dead primary (7 s each) starved DNS and UDP and made
+  the whole tunnel look cut. DNS/UDP now have their own pool, dial pool is
+  48, and the local proxy listener (port 10800) now honours the same
+  per-profile cooldown/fallback chain as tunnelled flows.
+- Dead-profile cooldown backs off 30 s → 60 s → 120 s while it keeps
+  failing; after the cooldown **one** flow re-probes it with a short 3 s
+  timeout while all other flows keep using the fallback, instead of every
+  concurrent flow retrying the dead primary at once every 30 s.
+
 ## [0.7.18] — 2026-12-13
 
 Port 10800 now speaks both protocols everywhere, and LAN sharing
